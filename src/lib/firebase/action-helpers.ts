@@ -31,8 +31,17 @@ export async function requireActor(
   return { ok: true, actor, db };
 }
 
+/**
+ * Message to send to the browser. Our own checks throw plain `Error`s written
+ * for users. Anything else (Firebase, gRPC, programming errors) may reveal
+ * internals, so it is logged on the server and replaced with `fallback`.
+ */
 export function errorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
+  if (err instanceof Error && err.constructor === Error && !("code" in err)) {
+    return err.message;
+  }
+  console.error(fallback, err);
+  return fallback;
 }
 
 /**

@@ -149,8 +149,8 @@ export async function getProposalForReview(
 /**
  * Approve or reject a pending proposal. Rejecting requires a reason.
  * Approval re-checks the date, times, room availability and capacity inside the
- * same transaction that writes the decision. Older
- * proposals may predate current validation, so stored values are re-checked.
+ * same transaction that writes the decision. Older proposals may predate
+ * current validation, so stored values are re-checked.
  * Pass the `updated_at` the reviewer saw to refuse a proposal edited since.
  */
 export async function reviewActivityProposal(

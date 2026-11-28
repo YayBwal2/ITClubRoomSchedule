@@ -106,7 +106,10 @@ export async function getAuthenticatedActor(): Promise<AuthenticatedActor | null
 
   try {
     if (bearerToken || idTokenCookie) {
-      const decoded = await auth.verifyIdToken((bearerToken || idTokenCookie)!);
+      const decoded = await auth.verifyIdToken(
+        (bearerToken || idTokenCookie)!,
+        true
+      );
       uid = decoded.uid;
       email = decoded.email || "";
     } else if (sessionCookie) {

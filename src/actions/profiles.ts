@@ -1,9 +1,23 @@
 "use server";
 
-import { COLLECTIONS, buildAuditUpdateFields } from "@/lib/firebase/collections";
+import {
+  COLLECTIONS,
+  buildAuditUpdateFields,
+  isDocumentId,
+} from "@/lib/firebase/collections";
 import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import { writeAuditLogInTransaction } from "@/lib/firebase/overlap";
 import { Profile, UserRole } from "@/types/database";
+
+const USER_ROLES: readonly UserRole[] = ["coordinator", "sse", "admin"];
+
+/** Trimmed text, null when left empty, or undefined when the value is invalid. */
+function optionalText(value: unknown, maxLength: number): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return text.length > maxLength ? undefined : text || null;
+}
 
 export async function getCurrentProfile(): Promise<{
   data: Profile | null;
@@ -52,15 +66,28 @@ export async function updateOwnProfile(payload: {
     const auth = await requireActor();
     if (!auth.ok) return { success: false, error: auth.error };
 
+    const fullName = optionalText(payload?.full_name, 120);
+    const clubName = optionalText(payload?.club_name, 120);
+    const phoneNumber = optionalText(payload?.phone_number, 40);
+    if (!fullName) {
+      return { success: false, error: "Full name must be 1 to 120 characters." };
+    }
+    if (clubName === undefined) {
+      return { success: false, error: "Club name must be 120 characters or fewer." };
+    }
+    if (phoneNumber === undefined) {
+      return { success: false, error: "Phone number must be 40 characters or fewer." };
+    }
+
     const { actor, db } = auth;
     const docRef = db.collection(COLLECTIONS.PROFILES).doc(actor.uid);
 
     const updated = await db.runTransaction(async (tx) => {
       const snap = await tx.get(docRef);
       const commonFields = {
-        full_name: payload.full_name.trim(),
-        club_name: payload.club_name ?? null,
-        phone_number: payload.phone_number ?? null,
+        full_name: fullName,
+        club_name: clubName,
+        phone_number: phoneNumber,
       };
 
       // Never recreate a profile here: removing it is how access is withdrawn.
@@ -98,6 +125,21 @@ export async function adminUpdateUserRole(
     if (!auth.ok) return { success: false, error: auth.error };
 
     const { actor, db } = auth;
+    if (!isDocumentId(targetUserId)) {
+      return { success: false, error: "Invalid user ID." };
+    }
+    if (!USER_ROLES.includes(role)) {
+      return { success: false, error: "Please select a valid role." };
+    }
+    if (isActive !== undefined && typeof isActive !== "boolean") {
+      return { success: false, error: "Active status must be true or false." };
+    }
+    if (targetUserId === actor.uid && (role !== "admin" || isActive === false)) {
+      return {
+        success: false,
+        error: "You cannot remove your own Admin access. Ask another Admin.",
+      };
+    }
     const targetRef = db.collection(COLLECTIONS.PROFILES).doc(targetUserId);
 
     await db.runTransaction(async (tx) => {
@@ -106,7 +148,7 @@ export async function adminUpdateUserRole(
 
       tx.update(targetRef, {
         role,
-        ...(typeof isActive === "boolean" ? { is_active: isActive } : {}),
+        ...(isActive === undefined ? {} : { is_active: isActive }),
         ...buildAuditUpdateFields(actor.uid),
       });
       writeAuditLogInTransaction(tx, db, {
@@ -115,7 +157,10 @@ export async function adminUpdateUserRole(
         action: "update",
         actor_id: actor.uid,
         actor_role: actor.role,
-        details: { role, is_active: isActive },
+        details: {
+          role,
+          ...(isActive === undefined ? {} : { is_active: isActive }),
+        },
       });
     });
 

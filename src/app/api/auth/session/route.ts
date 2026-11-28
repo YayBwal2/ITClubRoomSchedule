@@ -1,27 +1,48 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { getFirebaseAdmin, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
 import { COLLECTIONS } from "@/lib/firebase/collections";
 import { Profile } from "@/types/database";
 
 const SESSION_COOKIE_NAME = "cfss_session";
 const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
+// A session may only be created straight after the password was entered.
+const MAX_SIGN_IN_AGE_SECONDS = 5 * 60;
+
+/** Browsers send Origin on POST and DELETE; refuse requests from other sites. */
+function isSameOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  const host =
+    request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+function fail(error: string, status: number) {
+  return NextResponse.json({ error }, { status });
+}
 
 export async function POST(request: Request) {
   try {
+    if (!isSameOrigin(request)) return fail("Request refused.", 403);
     if (!isFirebaseAdminConfigured()) {
-      return NextResponse.json(
-        { error: "Firebase Admin is not configured on the server." },
-        { status: 500 }
-      );
+      return fail("Firebase Admin is not configured on the server.", 500);
     }
 
-    const body = (await request.json()) as { idToken?: string };
-    if (!body?.idToken) {
-      return NextResponse.json({ error: "Missing idToken." }, { status: 400 });
+    const body = (await request.json()) as { idToken?: unknown };
+    if (typeof body?.idToken !== "string" || !body.idToken) {
+      return fail("Missing idToken.", 400);
     }
 
     const { auth, db } = getFirebaseAdmin();
-    const decoded = await auth.verifyIdToken(body.idToken);
+    const decoded = await auth.verifyIdToken(body.idToken, true);
+    if (Date.now() / 1000 - decoded.auth_time > MAX_SIGN_IN_AGE_SECONDS) {
+      return fail("Please sign in again.", 401);
+    }
 
     // A Firebase account alone grants nothing: an Admin must first create the
     // profile that gives it a role. Signing in never creates one.
@@ -30,17 +51,17 @@ export async function POST(request: Request) {
       .doc(decoded.uid)
       .get();
     if (!profileSnap.exists) {
-      return NextResponse.json(
-        { error: "This account has not been given access. Please contact Admin." },
-        { status: 403 }
+      return fail(
+        "This account has not been given access. Please contact Admin.",
+        403
       );
     }
 
     const profile = { id: profileSnap.id, ...profileSnap.data() } as Profile;
     if (profile.is_active === false) {
-      return NextResponse.json(
-        { error: "This account has been deactivated. Please contact Admin." },
-        { status: 403 }
+      return fail(
+        "This account has been deactivated. Please contact Admin.",
+        403
       );
     }
 
@@ -59,13 +80,27 @@ export async function POST(request: Request) {
 
     return response;
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Failed to create session";
-    return NextResponse.json({ error: message }, { status: 401 });
+    console.error("Failed to create session", err);
+    return fail("Could not sign you in. Please try again.", 401);
   }
 }
 
-export async function DELETE() {
+/** Sign out: revoke the user's refresh tokens (all devices) and clear the cookie. */
+export async function DELETE(request: Request) {
+  if (!isSameOrigin(request)) return fail("Request refused.", 403);
+
+  const sessionCookie = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
+  if (sessionCookie && isFirebaseAdminConfigured()) {
+    try {
+      const { auth } = getFirebaseAdmin();
+      const { uid } = await auth.verifySessionCookie(sessionCookie);
+      await auth.revokeRefreshTokens(uid);
+    } catch (err) {
+      // An expired or invalid cookie has nothing to revoke; still clear it.
+      console.error("Could not revoke the session", err);
+    }
+  }
+
   const response = NextResponse.json({ success: true });
   response.cookies.set(SESSION_COOKIE_NAME, "", {
     httpOnly: true,
