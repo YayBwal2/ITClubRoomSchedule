@@ -149,13 +149,15 @@ export async function getProposalForReview(
 /**
  * Approve or reject a pending proposal. Rejecting requires a reason.
  * Approval re-checks the date, times, room availability and capacity inside the
- * same transaction that writes the decision. Coordinators can write pending
- * proposals directly to Firestore, so nothing stored on one is taken on trust.
+ * same transaction that writes the decision. Older
+ * proposals may predate current validation, so stored values are re-checked.
+ * Pass the `updated_at` the reviewer saw to refuse a proposal edited since.
  */
 export async function reviewActivityProposal(
   proposalId: string,
   status: "approved" | "rejected",
-  rejectionReason?: string
+  rejectionReason?: string,
+  expectedUpdatedAt?: string
 ): Promise<{ success: boolean; error: string | null }> {
   try {
     const auth = await requireActor(
@@ -205,6 +207,12 @@ export async function reviewActivityProposal(
       if (proposal.status !== "pending") {
         throw new Error(
           `Only pending proposals can be reviewed. This one is already "${proposal.status}".`
+        );
+      }
+
+      if (expectedUpdatedAt && proposal.updated_at !== expectedUpdatedAt) {
+        throw new Error(
+          "This proposal was changed after you opened it. Close this, check the new details and review it again."
         );
       }
 
@@ -302,9 +310,15 @@ export async function getPendingBookings(): Promise<{
 export async function updateBookingStatus(
   bookingId: string,
   status: "approved" | "rejected",
-  rejectionReason?: string
+  rejectionReason?: string,
+  expectedUpdatedAt?: string
 ): Promise<{ success: boolean; error: string | null }> {
-  return reviewActivityProposal(bookingId, status, rejectionReason);
+  return reviewActivityProposal(
+    bookingId,
+    status,
+    rejectionReason,
+    expectedUpdatedAt
+  );
 }
 
 // ---------------------------------------------------------------------------

@@ -97,13 +97,17 @@ export default function AdminTable() {
   const approvedCount = proposals.filter((p) => p.status === "approved").length;
   const rejectedCount = proposals.filter((p) => p.status === "rejected").length;
 
-  const handleApprove = async (id: string) => {
+  // Refresh quietly so a refused review shows the proposal as it is now.
+  const refreshProposals = () => setReloadKey((key) => key + 1);
+
+  const handleApprove = async ({ id, updated_at }: ActivityProposal) => {
     if (!isAdmin) return;
     setActionError(null);
 
-    const res = await reviewActivityProposal(id, "approved");
+    const res = await reviewActivityProposal(id, "approved", undefined, updated_at);
     if (!res.success) {
       setActionError(res.error || "Failed to approve proposal.");
+      refreshProposals();
       return;
     }
 
@@ -132,9 +136,15 @@ export default function AdminTable() {
     setRejectError(null);
     setIsRejecting(true);
     try {
-      const res = await reviewActivityProposal(rejectItem.id, "rejected", reason);
+      const res = await reviewActivityProposal(
+        rejectItem.id,
+        "rejected",
+        reason,
+        rejectItem.updated_at
+      );
       if (!res.success) {
         setRejectError(res.error || "Failed to reject proposal.");
+        refreshProposals();
         return;
       }
 
@@ -392,7 +402,7 @@ export default function AdminTable() {
                         {isAdmin && item.status === "pending" && (
                           <>
                             <button
-                              onClick={() => handleApprove(item.id)}
+                              onClick={() => handleApprove(item)}
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold border border-emerald-200 transition-colors cursor-pointer"
                             >
                               <Check className="w-3.5 h-3.5" />
@@ -496,7 +506,7 @@ export default function AdminTable() {
                 <>
                   <button
                     onClick={() => {
-                      handleApprove(inspectItem.id);
+                      handleApprove(inspectItem);
                       setInspectItem(null);
                     }}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black cursor-pointer"

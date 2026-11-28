@@ -1,6 +1,5 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from "firebase/app";
 import { getAuth, Auth } from "firebase/auth";
-import { getFirestore, Firestore } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -23,25 +22,22 @@ export function isFirebaseClientConfigured(): boolean {
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
-let db: Firestore | null = null;
 
 if (isFirebaseClientConfigured()) {
   app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   auth = getAuth(app);
-  db = getFirestore(app);
 }
 
 export function getFirebaseClient(): {
   app: FirebaseApp;
   auth: Auth;
-  db: Firestore;
 } {
-  if (!app || !auth || !db) {
+  if (!app || !auth) {
     throw new Error(
       "Firebase client is not configured. Fill in NEXT_PUBLIC_FIREBASE_* values in .env.local."
     );
   }
-  return { app, auth, db };
+  return { app, auth };
 }
 
-export { app, auth, db };
+export { app, auth };

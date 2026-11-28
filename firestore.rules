@@ -1,5 +1,8 @@
 rules_version = '2';
 
+// All writes go through Server Actions. They use the Admin SDK, which these
+// rules do not restrict, and they apply validation, clash checks and audit
+// logging. Browsers therefore get read access only.
 service cloud.firestore {
   match /databases/{database}/documents {
     function isSignedIn() {
@@ -24,93 +27,35 @@ service cloud.firestore {
       return isActive() && get(profilePath()).data.role == role;
     }
 
-    function isAdmin() { return hasRole('admin'); }
     function isStaff() { return hasRole('admin') || hasRole('sse'); }
 
-    function keepsImmutableAudit() {
-      return request.resource.data.created_at == resource.data.created_at &&
-        request.resource.data.created_by == resource.data.created_by &&
-        request.resource.data.updated_by == request.auth.uid;
-    }
-
-    function validTimeWindow() {
-      let d = request.resource.data;
-      return d.get('start_minutes', -1) is int &&
-        d.get('end_minutes', -1) is int &&
-        d.start_minutes >= 0 &&
-        d.end_minutes <= 1440 &&
-        d.end_minutes > d.start_minutes;
-    }
-
-    function isOwnPendingProposal() {
-      return hasRole('coordinator') &&
-        resource.data.coordinator_id == request.auth.uid &&
-        resource.data.status == 'pending';
-    }
-
-    function isOwnCancellableProposal() {
-      return hasRole('coordinator') &&
-        resource.data.coordinator_id == request.auth.uid &&
-        resource.data.status in ['pending', 'approved'];
-    }
-
-    // 1. Profiles: only admins create them (a profile is what grants access).
-    //    Self read/update (no role escalation or self-reactivation),
-    //    admin full access, SSE read-only
+    // 1. Profiles: own profile, or any profile for Admin and SSE
     match /profiles/{userId} {
       allow read: if isOwner(userId) || isStaff();
-      allow create: if isAdmin();
-      allow update: if isAdmin() || (
-        isOwner(userId) &&
-        request.resource.data.id == resource.data.id &&
-        request.resource.data.role == resource.data.role &&
-        request.resource.data.get('is_active', true) == resource.data.get('is_active', true) &&
-        keepsImmutableAudit()
-      );
-      allow delete: if isAdmin();
+      allow write: if false;
     }
 
-    // 2. Rooms & Class Schedules: active users read, admin writes
+    // 2. Rooms & Class Schedules: any active user
     match /rooms/{roomId} {
       allow read: if isActive();
-      allow write: if isAdmin();
+      allow write: if false;
     }
 
     match /class_schedules/{scheduleId} {
       allow read: if isActive();
-      allow create, update: if isAdmin() && validTimeWindow();
-      allow delete: if isAdmin();
+      allow write: if false;
     }
 
-    // 3. Activity Proposals: SSE view-only, coordinators manage own pending, admin approves/rejects
+    // 3. Activity Proposals: they hold contact, budget and supplier details, so
+    //    only staff and the submitting coordinator may read them. Others see
+    //    approved events through Server Actions, without those details.
     match /activity_proposals/{proposalId} {
-      allow read: if isStaff() || (
-        isActive() &&
-        (resource.data.coordinator_id == request.auth.uid || resource.data.status == 'approved')
-      );
-      allow create: if validTimeWindow() && (isAdmin() || (
-        hasRole('coordinator') &&
-        request.resource.data.coordinator_id == request.auth.uid &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.created_by == request.auth.uid &&
-        request.resource.data.updated_by == request.auth.uid
-      ));
-      allow update: if isAdmin() || (
-        isOwnPendingProposal() &&
-        request.resource.data.coordinator_id == resource.data.coordinator_id &&
-        request.resource.data.status == 'pending' &&
-        keepsImmutableAudit() &&
-        validTimeWindow()
-      ) || (
-        isOwnCancellableProposal() &&
-        request.resource.data.coordinator_id == resource.data.coordinator_id &&
-        request.resource.data.status == 'cancelled' &&
-        keepsImmutableAudit()
-      );
-      allow delete: if isAdmin() || isOwnPendingProposal();
+      allow read: if isStaff() ||
+        (isActive() && resource.data.coordinator_id == request.auth.uid);
+      allow write: if false;
     }
 
-    // 4. Audit Logs: admin & SSE read-only; writes reserved for Admin SDK
+    // 4. Audit Logs: Admin & SSE
     match /audit_logs/{logId} {
       allow read: if isStaff();
       allow write: if false;

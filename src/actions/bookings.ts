@@ -281,7 +281,36 @@ async function findAlternativeRooms(
 }
 
 /**
- * Fetch proposals visible to the current user (Admin/SSE see all; Coordinators see own + approved).
+ * What other coordinators may know about an approved event: enough to show that
+ * the room is taken. Contact, budget and supplier details are never included.
+ */
+function toPublicProposal(p: ActivityProposal): ActivityProposal {
+  return {
+    id: p.id,
+    title: p.title,
+    club_name: p.club_name,
+    campus: p.campus,
+    room_id: p.room_id,
+    room_name: p.room_name,
+    activity_date: p.activity_date,
+    start_time: p.start_time,
+    end_time: p.end_time,
+    start_minutes: p.start_minutes,
+    end_minutes: p.end_minutes,
+    status: p.status,
+    created_at: p.created_at,
+    updated_at: p.updated_at,
+    coordinator_id: "",
+    coordinator_name: "",
+    description: "",
+    expected_attendees: 0,
+  };
+}
+
+/**
+ * Fetch proposals visible to the current user. Admin/SSE see all in full.
+ * Coordinators see their own in full, plus others' approved events with only
+ * the public fields.
  */
 export async function getActivityProposals(): Promise<{
   data: ActivityProposal[] | null;
@@ -316,8 +345,13 @@ export async function getActivityProposals(): Promise<{
     ]);
 
     const merged = new Map<string, ActivityProposal>();
-    for (const doc of [...ownSnap.docs, ...approvedSnap.docs]) {
-      merged.set(doc.id, { id: doc.id, ...doc.data() } as ActivityProposal);
+    for (const doc of approvedSnap.docs) {
+      const proposal = { ...doc.data(), id: doc.id } as ActivityProposal;
+      merged.set(doc.id, toPublicProposal(proposal));
+    }
+    // Own proposals go last so their full version replaces the public one.
+    for (const doc of ownSnap.docs) {
+      merged.set(doc.id, { ...doc.data(), id: doc.id } as ActivityProposal);
     }
 
     const sorted = Array.from(merged.values()).sort((a, b) =>
