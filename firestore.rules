@@ -54,19 +54,17 @@ service cloud.firestore {
         resource.data.status in ['pending', 'approved'];
     }
 
-    // 1. Profiles: self read/update (no role escalation), admin full access, SSE read-only
+    // 1. Profiles: only admins create them (a profile is what grants access).
+    //    Self read/update (no role escalation or self-reactivation),
+    //    admin full access, SSE read-only
     match /profiles/{userId} {
       allow read: if isOwner(userId) || isStaff();
-      allow create: if isAdmin() || (
-        isOwner(userId) &&
-        request.resource.data.id == userId &&
-        request.resource.data.role == 'coordinator' &&
-        request.resource.data.created_by == request.auth.uid
-      );
+      allow create: if isAdmin();
       allow update: if isAdmin() || (
         isOwner(userId) &&
         request.resource.data.id == resource.data.id &&
         request.resource.data.role == resource.data.role &&
+        request.resource.data.get('is_active', true) == resource.data.get('is_active', true) &&
         keepsImmutableAudit()
       );
       allow delete: if isAdmin();

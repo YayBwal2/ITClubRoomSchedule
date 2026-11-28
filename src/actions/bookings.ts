@@ -6,7 +6,9 @@ import {
   buildAuditCreateFields,
   buildAuditUpdateFields,
   getDayOfWeekFromDate,
+  getTimeWindow,
   hasTimeOverlap,
+  isCalendarDate,
   parseTimeToMinutes,
 } from "@/lib/firebase/collections";
 import {
@@ -133,7 +135,7 @@ function validateProposalInput(
   if (!roomId) {
     return { ok: false, error: "Please select a campus and room." };
   }
-  if (!getDayOfWeekFromDate(activityDate)) {
+  if (!isCalendarDate(activityDate)) {
     return { ok: false, error: "Please provide a valid activity date (YYYY-MM-DD)." };
   }
   if (activityDate < getTodayYangonDate()) {
@@ -148,12 +150,12 @@ function validateProposalInput(
     return { ok: false, error: "Expected attendees must be at least 1." };
   }
 
-  const startMinutes =
-    proposal.start_minutes ?? parseTimeToMinutes(proposal.start_time);
-  const endMinutes =
-    proposal.end_minutes ?? parseTimeToMinutes(proposal.end_time);
+  // Always derived from the time strings: client-sent minute values could
+  // disagree with the times shown and slip past the room clash check.
+  const startMinutes = parseTimeToMinutes(proposal.start_time);
+  const endMinutes = parseTimeToMinutes(proposal.end_time);
 
-  if (startMinutes < 0 || endMinutes > 1440 || endMinutes <= startMinutes) {
+  if (startMinutes < 0 || endMinutes < 0 || endMinutes <= startMinutes) {
     return {
       ok: false,
       error: "Invalid time slot: end time must be after start time.",
@@ -251,8 +253,7 @@ async function findAlternativeRooms(
 
   for (const doc of proposalsSnap.docs) {
     const p = doc.data() as ActivityProposal;
-    const pStart = p.start_minutes ?? parseTimeToMinutes(p.start_time);
-    const pEnd = p.end_minutes ?? parseTimeToMinutes(p.end_time);
+    const { start: pStart, end: pEnd } = getTimeWindow(p);
     if (hasTimeOverlap(params.startMinutes, params.endMinutes, pStart, pEnd)) {
       busyRoomIds.add(p.room_id);
     }
@@ -262,8 +263,7 @@ async function findAlternativeRooms(
     const s = doc.data() as ClassSchedule;
     if (s.status === "cancelled") continue;
     if (s.date && s.date !== params.activityDate) continue;
-    const sStart = s.start_minutes ?? parseTimeToMinutes(s.start_time);
-    const sEnd = s.end_minutes ?? parseTimeToMinutes(s.end_time);
+    const { start: sStart, end: sEnd } = getTimeWindow(s);
     if (hasTimeOverlap(params.startMinutes, params.endMinutes, sStart, sEnd)) {
       busyRoomIds.add(s.room_id);
     }
@@ -692,8 +692,7 @@ export async function checkRoomAvailability(input: {
       seenScheduleIds.add(doc.id);
       const s = doc.data() as ClassSchedule;
       if (s.date && s.date !== input.activity_date) continue;
-      const sStart = s.start_minutes ?? parseTimeToMinutes(s.start_time);
-      const sEnd = s.end_minutes ?? parseTimeToMinutes(s.end_time);
+      const { start: sStart, end: sEnd } = getTimeWindow(s);
       if (sStart < 0 || sEnd <= sStart) continue;
 
       busySlots.push({
@@ -711,8 +710,7 @@ export async function checkRoomAvailability(input: {
     for (const doc of approvedSnap.docs) {
       if (doc.id === input.exclude_proposal_id) continue;
       const p = doc.data() as ActivityProposal;
-      const pStart = p.start_minutes ?? parseTimeToMinutes(p.start_time);
-      const pEnd = p.end_minutes ?? parseTimeToMinutes(p.end_time);
+      const { start: pStart, end: pEnd } = getTimeWindow(p);
       if (pStart < 0 || pEnd <= pStart) continue;
 
       busySlots.push({
@@ -733,6 +731,7 @@ export async function checkRoomAvailability(input: {
       .filter((doc) => doc.id !== input.exclude_proposal_id)
       .map((doc) => {
         const p = doc.data() as ActivityProposal;
+        const { start, end } = getTimeWindow(p);
         return {
           id: doc.id,
           source: "pending_proposal" as const,
@@ -740,8 +739,8 @@ export async function checkRoomAvailability(input: {
           subtitle: p.club_name,
           start_time: p.start_time,
           end_time: p.end_time,
-          start_minutes: p.start_minutes ?? parseTimeToMinutes(p.start_time),
-          end_minutes: p.end_minutes ?? parseTimeToMinutes(p.end_time),
+          start_minutes: start,
+          end_minutes: end,
         };
       })
       .filter((slot) => slot.start_minutes >= 0 && slot.end_minutes > slot.start_minutes);
@@ -838,8 +837,6 @@ export async function createBooking(payload: {
     activity_date: startDate.toISOString().slice(0, 10),
     start_time: payload.start_time.slice(11, 16),
     end_time: payload.end_time.slice(11, 16),
-    start_minutes: startDate.getUTCHours() * 60 + startDate.getUTCMinutes(),
-    end_minutes: endDate.getUTCHours() * 60 + endDate.getUTCMinutes(),
   });
 
   if (!res.success || !res.data) {

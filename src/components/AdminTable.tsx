@@ -22,102 +22,8 @@ import {
   Lock,
 } from "lucide-react";
 
-// Mock proposals for Admin Review
-const INITIAL_ADMIN_PROPOSALS: ActivityProposal[] = [
-  {
-    id: "prop-1",
-    coordinator_id: "user-coord-1",
-    coordinator_name: "Aung Kaung Myat",
-    club_name: "IT Club",
-    title: "Web Development Bootcamp & Hands-on Lab",
-    description: "Hands-on Next.js and Tailwind CSS introductory workshop for freshmen.",
-    expected_attendees: 35,
-    campus: "U Wisara",
-    room_id: "uw-r1",
-    room_name: "Room 1",
-    activity_date: "2026-11-15",
-    start_time: "09:00 AM",
-    end_time: "12:00 PM",
-    expected_budget: "100,000 MMK",
-    budget_details: "Refreshments & certificates for attendees",
-    suppliers: [{ name: "City Cafe Snacks", phone: "09 987 654 321" }],
-    organizer_name: "Aung Kaung Myat",
-    organizer_role: "Lead Club Coordinator",
-    organizer_email: "aungkaung@sfic.edu.mm",
-    organizer_phone: "09 450 112 233",
-    additional_requests: "Need 2 wireless microphones and extra power sockets.",
-    status: "pending",
-    created_at: "2026-10-25T10:00:00Z",
-    updated_at: "2026-10-25T10:00:00Z",
-  },
-  {
-    id: "prop-4",
-    coordinator_id: "user-coord-2",
-    coordinator_name: "Min Thura",
-    club_name: "Music & Performing Arts Club",
-    title: "Annual Acoustic Night Rehearsal",
-    description: "Sound check and rehearsal for upcoming talent show.",
-    expected_attendees: 45,
-    campus: "Panchan Tower",
-    room_id: "pt-activity",
-    room_name: "Activity Room",
-    activity_date: "2026-11-18",
-    start_time: "02:00 PM",
-    end_time: "05:00 PM",
-    organizer_name: "Min Thura",
-    organizer_role: "Vice President",
-    organizer_email: "minthura@sfic.edu.mm",
-    organizer_phone: "09 555 444 333",
-    status: "pending",
-    created_at: "2026-10-26T11:00:00Z",
-    updated_at: "2026-10-26T11:00:00Z",
-  },
-  {
-    id: "prop-2",
-    coordinator_id: "user-coord-3",
-    coordinator_name: "Htet Htet",
-    club_name: "English Literature & Debate Club",
-    title: "Inter-College Debate Championship 2026",
-    description: "Annual debate competition between faculties.",
-    expected_attendees: 80,
-    campus: "Panchan Tower",
-    room_id: "pt-theater",
-    room_name: "Theater Room",
-    activity_date: "2026-11-20",
-    start_time: "01:00 PM",
-    end_time: "04:30 PM",
-    organizer_name: "Htet Htet",
-    organizer_role: "Debate Society President",
-    organizer_email: "htethtet@sfic.edu.mm",
-    organizer_phone: "09 778 899 001",
-    status: "approved",
-    created_at: "2026-10-22T08:30:00Z",
-    updated_at: "2026-10-23T14:15:00Z",
-  },
-  {
-    id: "prop-3",
-    coordinator_id: "user-coord-4",
-    coordinator_name: "Kyaw Zin",
-    club_name: "Gaming & VR Club",
-    title: "VR Simulation Showcase",
-    description: "Demo of Oculus headsets and interactive simulations.",
-    expected_attendees: 20,
-    campus: "Panchan Tower",
-    room_id: "pt-r7",
-    room_name: "Room 7",
-    activity_date: "2026-10-24",
-    start_time: "10:00 AM",
-    end_time: "01:00 PM",
-    organizer_name: "Kyaw Zin",
-    organizer_role: "Tech Lead",
-    organizer_email: "kyawzin@sfic.edu.mm",
-    organizer_phone: "09 234 567 890",
-    status: "rejected",
-    rejection_reason: "Room undergoing hardware scheduled maintenance on requested date.",
-    created_at: "2026-10-20T09:00:00Z",
-    updated_at: "2026-10-21T11:00:00Z",
-  },
-];
+const MAX_REASON_LENGTH = 500;
+const NETWORK_ERROR = "Could not reach the server. Check your connection and try again.";
 
 export default function AdminTable() {
   const router = useRouter();
@@ -130,6 +36,10 @@ export default function AdminTable() {
   const [rejectItem, setRejectItem] = useState<ActivityProposal | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [currentRole, setCurrentRole] = useState<string>("admin");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [rejectError, setRejectError] = useState<string | null>(null);
+  const [isRejecting, setIsRejecting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,8 +49,8 @@ export default function AdminTable() {
       return;
     }
 
-    Promise.all([getCurrentProfile(), getActivityProposals()]).then(
-      ([profileRes, proposalsRes]) => {
+    Promise.all([getCurrentProfile(), getActivityProposals()])
+      .then(([profileRes, proposalsRes]) => {
         if (cancelled) return;
 
         if (profileRes.data) {
@@ -156,18 +66,31 @@ export default function AdminTable() {
         if (proposalsRes.data) {
           setProposals(proposalsRes.data);
         } else {
-          setProposals(INITIAL_ADMIN_PROPOSALS);
+          setLoadError(proposalsRes.error || "Failed to load proposals.");
         }
         setLoading(false);
-      }
-    );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoadError(NETWORK_ERROR);
+        setLoading(false);
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, reloadKey]);
 
   const isAdmin = currentRole === "admin";
+
+  const handleRetry = () => {
+    setLoading(true);
+    setLoadError(null);
+    setReloadKey((key) => key + 1);
+  };
+
+  // A dash, not 0, while the real numbers are unknown.
+  const showCount = (count: number) => (loading || loadError ? "–" : count);
 
   // Counts
   const pendingCount = proposals.filter((p) => p.status === "pending").length;
@@ -190,31 +113,49 @@ export default function AdminTable() {
     );
   };
 
-  const handleRejectConfirm = async () => {
-    if (!isAdmin || !rejectItem) return;
-    setActionError(null);
+  const closeRejectModal = () => {
+    setRejectItem(null);
+    setRejectionReason("");
+    setRejectError(null);
+  };
 
-    const reason = rejectionReason || "Declined by School Operations Administration.";
-    const res = await reviewActivityProposal(rejectItem.id, "rejected", reason);
-    if (!res.success) {
-      setActionError(res.error || "Failed to reject proposal.");
+  const handleRejectConfirm = async () => {
+    if (!isAdmin || !rejectItem || isRejecting) return;
+
+    const reason = rejectionReason.trim();
+    if (!reason) {
+      setRejectError("Please provide a reason for rejecting this proposal.");
       return;
     }
 
-    notifyScheduleUpdated();
-    setProposals((prev) =>
-      prev.map((p) =>
-        p.id === rejectItem.id
-          ? {
-              ...p,
-              status: "rejected" as ProposalStatus,
-              rejection_reason: reason,
-            }
-          : p
-      )
-    );
-    setRejectItem(null);
-    setRejectionReason("");
+    setActionError(null);
+    setRejectError(null);
+    setIsRejecting(true);
+    try {
+      const res = await reviewActivityProposal(rejectItem.id, "rejected", reason);
+      if (!res.success) {
+        setRejectError(res.error || "Failed to reject proposal.");
+        return;
+      }
+
+      notifyScheduleUpdated();
+      setProposals((prev) =>
+        prev.map((p) =>
+          p.id === rejectItem.id
+            ? {
+                ...p,
+                status: "rejected" as ProposalStatus,
+                rejection_reason: reason,
+              }
+            : p
+        )
+      );
+      closeRejectModal();
+    } catch {
+      setRejectError(NETWORK_ERROR);
+    } finally {
+      setIsRejecting(false);
+    }
   };
 
   const filteredProposals = proposals.filter((p) => {
@@ -270,19 +211,19 @@ export default function AdminTable() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Total Requests</span>
-            <span className="text-xl font-black text-slate-900 mt-1 block">{proposals.length}</span>
+            <span className="text-xl font-black text-slate-900 mt-1 block">{showCount(proposals.length)}</span>
           </div>
           <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200/60">
             <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wider block">Pending Review</span>
-            <span className="text-xl font-black text-amber-900 mt-1 block">{pendingCount}</span>
+            <span className="text-xl font-black text-amber-900 mt-1 block">{showCount(pendingCount)}</span>
           </div>
           <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200/60">
             <span className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider block">Approved</span>
-            <span className="text-xl font-black text-emerald-900 mt-1 block">{approvedCount}</span>
+            <span className="text-xl font-black text-emerald-900 mt-1 block">{showCount(approvedCount)}</span>
           </div>
           <div className="bg-rose-50/70 p-4 rounded-2xl border border-rose-200/60">
             <span className="text-[11px] font-bold text-rose-700 uppercase tracking-wider block">Rejected</span>
-            <span className="text-xl font-black text-rose-900 mt-1 block">{rejectedCount}</span>
+            <span className="text-xl font-black text-rose-900 mt-1 block">{showCount(rejectedCount)}</span>
           </div>
         </div>
       </div>
@@ -308,7 +249,7 @@ export default function AdminTable() {
               >
                 <span>{s}</span>
                 <span className={`px-1.5 py-0.2 rounded-md text-[10px] ${isActive ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"}`}>
-                  {count}
+                  {showCount(count)}
                 </span>
               </button>
             );
@@ -355,6 +296,23 @@ export default function AdminTable() {
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-slate-400 font-bold">
                     Loading proposals from Firestore...
+                  </td>
+                </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center">
+                    <div role="alert" className="text-rose-700">
+                      <AlertCircle className="w-8 h-8 mx-auto mb-2 text-rose-400" />
+                      <p className="font-black">Proposals could not be loaded.</p>
+                      <p className="mt-1 font-bold">{loadError}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRetry}
+                      className="mt-3 px-4 py-2 rounded-xl text-xs font-black text-white bg-[#DE0808] hover:bg-[#C20707] cursor-pointer"
+                    >
+                      Try Again
+                    </button>
                   </td>
                 </tr>
               ) : filteredProposals.length === 0 ? (
@@ -572,27 +530,42 @@ export default function AdminTable() {
 
             <textarea
               rows={3}
+              required
+              maxLength={MAX_REASON_LENGTH}
+              aria-label="Rejection reason (required)"
               placeholder="e.g. Facility is already reserved for semester exams."
               value={rejectionReason}
-              onChange={(e) => setRejectionReason(e.target.value)}
+              onChange={(e) => {
+                setRejectionReason(e.target.value);
+                setRejectError(null);
+              }}
               className="w-full p-3 rounded-xl border border-slate-200 text-xs font-bold focus:border-[#DE0808] outline-none"
             />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Required • {rejectionReason.length}/{MAX_REASON_LENGTH}
+            </p>
+
+            {rejectError && (
+              <div role="alert" className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{rejectError}</span>
+              </div>
+            )}
 
             <div className="mt-4 flex justify-end gap-2">
               <button
-                onClick={() => {
-                  setRejectItem(null);
-                  setRejectionReason("");
-                }}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                onClick={closeRejectModal}
+                disabled={isRejecting}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Cancel
               </button>
               <button
                 onClick={handleRejectConfirm}
-                className="px-4 py-2 rounded-xl text-xs font-black text-white bg-rose-600 hover:bg-rose-700 cursor-pointer"
+                disabled={!rejectionReason.trim() || isRejecting}
+                className="px-4 py-2 rounded-xl text-xs font-black text-white bg-rose-600 hover:bg-rose-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Confirm Rejection
+                {isRejecting ? "Rejecting..." : "Confirm Rejection"}
               </button>
             </div>
           </div>

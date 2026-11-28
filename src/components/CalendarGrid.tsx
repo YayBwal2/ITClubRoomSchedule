@@ -8,7 +8,7 @@ import {
 } from "@/lib/constants";
 import {
   getDayOfWeekFromDate,
-  parseTimeToMinutes,
+  getTimeWindow,
 } from "@/lib/firebase/collections";
 import { subscribeScheduleUpdates } from "@/lib/schedule-sync";
 import { getActivityProposals } from "@/actions/bookings";
@@ -183,8 +183,8 @@ export default function CalendarGrid() {
       .map((s) => ({
         id: s.id,
         time: `${s.start_time} - ${s.end_time}`,
-        startMinutes: s.start_minutes ?? parseTimeToMinutes(s.start_time),
-        endMinutes: s.end_minutes ?? parseTimeToMinutes(s.end_time),
+        startMinutes: getTimeWindow(s).start,
+        endMinutes: getTimeWindow(s).end,
         category: s.course_title,
         room: s.room_name,
         campus: s.campus,
@@ -206,8 +206,8 @@ export default function CalendarGrid() {
       .map((p) => ({
         id: p.id,
         time: `${p.start_time} - ${p.end_time}`,
-        startMinutes: p.start_minutes ?? parseTimeToMinutes(p.start_time),
-        endMinutes: p.end_minutes ?? parseTimeToMinutes(p.end_time),
+        startMinutes: getTimeWindow(p).start,
+        endMinutes: getTimeWindow(p).end,
         category: p.title,
         room: p.room_name,
         campus: p.campus,

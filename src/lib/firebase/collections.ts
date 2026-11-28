@@ -12,7 +12,7 @@ export const COLLECTIONS = {
  * Parse "09:00 AM", "02:30 PM", or "14:30" into minutes from midnight (0..1440).
  */
 export function parseTimeToMinutes(timeStr: string): number {
-  if (!timeStr) return -1;
+  if (typeof timeStr !== "string" || !timeStr) return -1;
   const clean = timeStr.trim();
 
   const matchAmPm = clean.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
@@ -39,6 +39,26 @@ export function parseTimeToMinutes(timeStr: string): number {
 }
 
 /**
+ * Minute window of a saved class or booking. The time strings are what people
+ * see, so they win. Saved minute values can be written by a client and are only
+ * a fallback for old records whose strings cannot be read.
+ */
+export function getTimeWindow(record: {
+  start_time: string;
+  end_time: string;
+  start_minutes?: number;
+  end_minutes?: number;
+}): { start: number; end: number } {
+  const start = parseTimeToMinutes(record.start_time);
+  const end = parseTimeToMinutes(record.end_time);
+  if (start >= 0 && end >= 0) return { start, end };
+  return {
+    start: record.start_minutes ?? -1,
+    end: record.end_minutes ?? -1,
+  };
+}
+
+/**
  * Return true when two half-open time windows [startA, endA) and [startB, endB) overlap.
  */
 export function hasTimeOverlap(
@@ -48,6 +68,35 @@ export function hasTimeOverlap(
   endB: number
 ): boolean {
   return startA < endB && endA > startB;
+}
+
+/**
+ * Today's date in Myanmar time as "YYYY-MM-DD".
+ */
+export function getTodayYangonDate(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Yangon" }).format(
+    new Date()
+  );
+}
+
+/**
+ * Server Action arguments come from the client: check an ID before using it in
+ * a document path.
+ */
+export function isDocumentId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+
+/**
+ * True only for a real date written exactly as "YYYY-MM-DD". Bookings are
+ * matched on this exact text, so padded or impossible dates must be refused.
+ */
+export function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value);
 }
 
 /**

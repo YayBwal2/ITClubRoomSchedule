@@ -25,6 +25,7 @@ import {
 import {
   getDayOfWeekFromDate,
   hasTimeOverlap,
+  getTimeWindow,
   parseTimeToMinutes,
 } from "@/lib/firebase/collections";
 import { notifyScheduleUpdated } from "@/lib/schedule-sync";
@@ -445,8 +446,7 @@ function BookingFormModalContent({
       if (p.status !== "approved" || p.activity_date !== formData.activity_date)
         return false;
       if (!isSameRoom(p.room_id, p.campus, p.room_name)) return false;
-      const pStart = p.start_minutes ?? parseTimeToMinutes(p.start_time);
-      const pEnd = p.end_minutes ?? parseTimeToMinutes(p.end_time);
+      const { start: pStart, end: pEnd } = getTimeWindow(p);
       return hasTimeOverlap(startMinutes, endMinutes, pStart, pEnd);
     });
 
@@ -465,8 +465,7 @@ function BookingFormModalContent({
         ? s.date === formData.activity_date
         : dayName === s.day_of_week;
       if (!matchesDay) return false;
-      const sStart = s.start_minutes ?? parseTimeToMinutes(s.start_time);
-      const sEnd = s.end_minutes ?? parseTimeToMinutes(s.end_time);
+      const { start: sStart, end: sEnd } = getTimeWindow(s);
       return hasTimeOverlap(startMinutes, endMinutes, sStart, sEnd);
     });
 

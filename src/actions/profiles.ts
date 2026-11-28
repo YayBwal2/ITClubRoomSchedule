@@ -1,10 +1,6 @@
 "use server";
 
-import {
-  COLLECTIONS,
-  buildAuditCreateFields,
-  buildAuditUpdateFields,
-} from "@/lib/firebase/collections";
+import { COLLECTIONS, buildAuditUpdateFields } from "@/lib/firebase/collections";
 import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import { writeAuditLogInTransaction } from "@/lib/firebase/overlap";
 import { Profile, UserRole } from "@/types/database";
@@ -67,25 +63,8 @@ export async function updateOwnProfile(payload: {
         phone_number: payload.phone_number ?? null,
       };
 
-      if (!snap.exists) {
-        const created: Profile = {
-          id: actor.uid,
-          email: actor.email,
-          ...commonFields,
-          role: "coordinator",
-          is_active: true,
-          ...buildAuditCreateFields(actor.uid),
-        };
-        tx.set(docRef, created);
-        writeAuditLogInTransaction(tx, db, {
-          collection: "profiles",
-          document_id: actor.uid,
-          action: "create",
-          actor_id: actor.uid,
-          actor_role: "coordinator",
-        });
-        return created;
-      }
+      // Never recreate a profile here: removing it is how access is withdrawn.
+      if (!snap.exists) throw new Error("Profile not found.");
 
       const updates = { ...commonFields, ...buildAuditUpdateFields(actor.uid) };
       tx.update(docRef, updates);

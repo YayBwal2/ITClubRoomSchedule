@@ -14,8 +14,9 @@ import {
 import {
   COLLECTIONS,
   getDayOfWeekFromDate,
+  getTimeWindow,
+  getTodayYangonDate,
   hasTimeOverlap,
-  parseTimeToMinutes,
 } from "@/lib/firebase/collections";
 
 export interface OverlapCheckInput {
@@ -46,10 +47,7 @@ function assertNoClassScheduleOverlap(
       continue;
     }
 
-    const existingStart =
-      existing.start_minutes ?? parseTimeToMinutes(existing.start_time);
-    const existingEnd =
-      existing.end_minutes ?? parseTimeToMinutes(existing.end_time);
+    const { start: existingStart, end: existingEnd } = getTimeWindow(existing);
 
     if (
       existingStart >= 0 &&
@@ -66,7 +64,9 @@ function assertNoClassScheduleOverlap(
 /**
  * Atomically verify inside a Firestore transaction that:
  * 1. The target room exists and is "active" (not in maintenance).
- * 2. No approved `activity_proposals` overlap on that room & date.
+ * 2. No approved `activity_proposals` overlap on that room & date. A weekly
+ *    class (no `activityDate`) is checked against every upcoming approved
+ *    activity that falls on its weekday.
  * 3. No active `class_schedules` overlap on that room & date/day_of_week.
  */
 export async function assertNoRoomOverlap(
@@ -99,23 +99,31 @@ export async function assertNoRoomOverlap(
     input.dayOfWeek ||
     (input.activityDate ? getDayOfWeekFromDate(input.activityDate) : null);
 
-  // 1. Check approved activity proposals on the specific date
-  if (input.activityDate) {
-    const proposalSnaps = await tx.get(
-      db
-        .collection(COLLECTIONS.ACTIVITY_PROPOSALS)
-        .where("room_id", "==", input.roomId)
-        .where("activity_date", "==", input.activityDate)
-        .where("status", "==", "approved")
-    );
+  // 1. Check approved activity proposals: on the specific date, or for a weekly
+  //    class on every upcoming date that shares its weekday
+  if (input.activityDate || targetDayOfWeek) {
+    let proposalQuery = db
+      .collection(COLLECTIONS.ACTIVITY_PROPOSALS)
+      .where("room_id", "==", input.roomId)
+      .where("status", "==", "approved");
+    if (input.activityDate) {
+      proposalQuery = proposalQuery.where("activity_date", "==", input.activityDate);
+    }
+
+    const proposalSnaps = await tx.get(proposalQuery);
+    const today = getTodayYangonDate();
 
     for (const doc of proposalSnaps.docs) {
       if (doc.id === input.excludeProposalId) continue;
       const existing = doc.data() as ActivityProposal;
-      const existingStart =
-        existing.start_minutes ?? parseTimeToMinutes(existing.start_time);
-      const existingEnd =
-        existing.end_minutes ?? parseTimeToMinutes(existing.end_time);
+      if (
+        !input.activityDate &&
+        (existing.activity_date < today ||
+          getDayOfWeekFromDate(existing.activity_date) !== targetDayOfWeek)
+      ) {
+        continue;
+      }
+      const { start: existingStart, end: existingEnd } = getTimeWindow(existing);
 
       if (
         existingStart >= 0 &&
