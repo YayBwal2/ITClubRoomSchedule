@@ -2,9 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
-  CAMPUSES_DATA,
-  UPCOMING_SCHEDULE_DATA,
-  UpcomingItem,
+  getCampusTabs,
 } from "@/lib/constants";
 import {
   getDayOfWeekFromDate,
@@ -19,9 +17,21 @@ import { ActivityProposal, ClassSchedule, Room } from "@/types/database";
 import { CalendarDays, Clock, MapPin, CheckCircle2, RefreshCw } from "lucide-react";
 import Link from "next/link";
 
-interface GridSessionItem extends UpcomingItem {
+interface GridSessionItem {
+  id: string;
+  time: string;
+  startMinutes: number;
+  endMinutes: number;
+  category: string;
+  room: string;
+  campus: string;
+  type: "BM Class" | "DC Class" | "DCBM Class" | "Club Activity";
+  lecturerOrOrganizer?: string;
   proposalStatus?: "approved" | "pending";
 }
+
+// Backstop only: the grid also reloads on window focus and after any change.
+const REFRESH_INTERVAL_MS = 60_000;
 
 function getTodayYangonDate(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Yangon" }).format(
@@ -64,43 +74,55 @@ export default function CalendarGrid() {
   const [hasLiveConnection, setHasLiveConnection] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState("");
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadScheduleData = useCallback(async (isCancelled?: () => boolean) => {
     const saved = localStorage.getItem("cfss_current_role");
 
-    const [profileRes, roomsRes, schedulesRes, proposalsRes] =
-      await Promise.all([
-        getCurrentProfile(),
-        getRooms(),
-        getClassSchedules(),
-        getActivityProposals(),
-      ]);
+    try {
+      const [profileRes, roomsRes, schedulesRes, proposalsRes] =
+        await Promise.all([
+          getCurrentProfile(),
+          getRooms(),
+          getClassSchedules(),
+          getActivityProposals(),
+        ]);
 
-    if (isCancelled?.()) return;
+      if (isCancelled?.()) return;
 
+      if (profileRes.data) {
+        setCurrentRole(profileRes.data.role);
+      } else if (saved) {
+        setCurrentRole(saved);
+      }
+
+      // Show rooms as available only when every source loaded successfully.
+      if (roomsRes.data && schedulesRes.data && proposalsRes.data) {
+        setLiveRooms(roomsRes.data);
+        setLiveSchedules(schedulesRes.data);
+        setLiveProposals(proposalsRes.data);
+        setHasLiveConnection(true);
+        setLoadError(null);
+        setLastSyncedAt(
+          new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          })
+        );
+      } else {
+        setLoadError(
+          roomsRes.error ||
+            schedulesRes.error ||
+            proposalsRes.error ||
+            "Failed to load the timetable."
+        );
+      }
+    } catch {
+      if (isCancelled?.()) return;
+      setLoadError("Could not reach the server. Check your connection.");
+    }
     setSelectedDate((prev) => prev || getTodayYangonDate());
-    if (profileRes.data) {
-      setCurrentRole(profileRes.data.role);
-      setHasLiveConnection(true);
-    } else if (saved) {
-      setCurrentRole(saved);
-    }
-    if (roomsRes.data) {
-      setLiveRooms(roomsRes.data);
-    }
-    if (schedulesRes.data) {
-      setLiveSchedules(schedulesRes.data);
-    }
-    if (proposalsRes.data) {
-      setLiveProposals(proposalsRes.data);
-    }
-    setLastSyncedAt(
-      new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
-    );
     setIsSyncing(false);
   }, []);
 
@@ -120,7 +142,7 @@ export default function CalendarGrid() {
       if (!document.hidden) {
         void loadScheduleData(isCancelled);
       }
-    }, 10000);
+    }, REFRESH_INTERVAL_MS);
 
     return () => {
       cancelled = true;
@@ -135,13 +157,12 @@ export default function CalendarGrid() {
     void loadScheduleData();
   };
 
-  // Active campus rooms (live Firestore rooms with fallback to constants)
-  const currentCampusConfig =
-    CAMPUSES_DATA.find((c) => c.name === selectedCampus) || CAMPUSES_DATA[0];
-  const rooms = useMemo(() => {
-    const campusRooms = liveRooms.filter((r) => r.campus === selectedCampus);
-    return campusRooms.length > 0 ? campusRooms : currentCampusConfig.rooms;
-  }, [liveRooms, selectedCampus, currentCampusConfig.rooms]);
+  const campusTabs = useMemo(() => getCampusTabs(liveRooms), [liveRooms]);
+  const rooms = useMemo(
+    () => liveRooms.filter((r) => r.campus === selectedCampus),
+    [liveRooms, selectedCampus]
+  );
+  const isLive = hasLiveConnection && !loadError;
 
   const selectedDayOfWeek = useMemo(
     () => getDayOfWeekFromDate(selectedDate),
@@ -160,19 +181,6 @@ export default function CalendarGrid() {
 
   // Helper to get ALL sessions for a room on the active campus & date
   const getSessionsForRoom = (room: Room): GridSessionItem[] => {
-    if (!hasLiveConnection) {
-      const normRoom = room.name.toLowerCase().replace(/\s+/g, "");
-      const normCampus = selectedCampus.toLowerCase().trim();
-      return UPCOMING_SCHEDULE_DATA.filter((item) => {
-        const matchCampus =
-          item.campus.toLowerCase().includes(normCampus) ||
-          normCampus.includes(item.campus.toLowerCase());
-        const matchRoom =
-          item.room.toLowerCase().replace(/\s+/g, "") === normRoom;
-        return matchCampus && matchRoom;
-      });
-    }
-
     const scheduleItems: GridSessionItem[] = liveSchedules
       .filter((s) => {
         if (s.status === "cancelled") return false;
@@ -251,17 +259,17 @@ export default function CalendarGrid() {
             <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-600 shadow-2xs">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  hasLiveConnection
-                    ? "bg-emerald-500 animate-pulse"
-                    : "bg-slate-300"
+                  isLive ? "bg-emerald-500 animate-pulse" : "bg-slate-300"
                 }`}
               />
               <span>
-                {hasLiveConnection
-                  ? lastSyncedAt
-                    ? `Live • ${lastSyncedAt}`
-                    : "Live Sync"
-                  : "Demo Mode"}
+                {isLive
+                  ? `Live • ${lastSyncedAt}`
+                  : loadError
+                    ? hasLiveConnection
+                      ? `Out of date • ${lastSyncedAt}`
+                      : "Not connected"
+                    : "Loading"}
               </span>
             </div>
 
@@ -293,7 +301,7 @@ export default function CalendarGrid() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
           {/* Campus Selector Buttons */}
           <div className="flex flex-wrap items-center gap-2">
-            {CAMPUSES_DATA.map((campus) => {
+            {campusTabs.map((campus) => {
               const isSelected = selectedCampus === campus.name;
               const isComingSoon = campus.status === "coming_soon";
 
@@ -330,6 +338,12 @@ export default function CalendarGrid() {
         </div>
       </div>
 
+      {hasLiveConnection && loadError && (
+        <p role="alert" className="px-5 py-2 text-xs font-bold text-rose-800 bg-rose-50 border-b border-rose-200">
+          Could not refresh, so this timetable may be out of date. {loadError}
+        </p>
+      )}
+
       {/* Timetable Grid Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse min-w-[880px] table-fixed">
@@ -346,7 +360,15 @@ export default function CalendarGrid() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
-            {rooms.length === 0 ? (
+            {!hasLiveConnection ? (
+              <tr>
+                <td colSpan={timeSlots.length + 1} className="py-12 text-center text-slate-500">
+                  <p role="status" className="font-bold">
+                    {loadError ?? "Loading the timetable..."}
+                  </p>
+                </td>
+              </tr>
+            ) : rooms.length === 0 ? (
               <tr>
                 <td colSpan={timeSlots.length + 1} className="py-12 text-center text-slate-400">
                   <p>No active classrooms in this facility.</p>
@@ -515,9 +537,9 @@ export default function CalendarGrid() {
           </div>
         </div>
         <p className="text-[11px] text-slate-400">
-          {hasLiveConnection
+          {isLive
             ? "Connected to live campus timetable."
-            : "Demo preview • Log in to view live campus reservations."}
+            : "Log in to view live campus reservations."}
         </p>
       </div>
     </div>

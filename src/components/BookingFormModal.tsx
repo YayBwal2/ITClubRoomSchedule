@@ -18,9 +18,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
-  ALL_ROOMS,
   CAMPUSES_DATA,
-  checkRoomConflict,
+  getCampusTabs,
 } from "@/lib/constants";
 import {
   getDayOfWeekFromDate,
@@ -100,14 +99,15 @@ function buildInitialFormState(
   prefillData: BookingPrefillData | null
 ) {
   if (!editingProposal) {
+    const requested = CAMPUSES_DATA.find((c) => c.name === prefillData?.campus);
     const targetCampus =
-      CAMPUSES_DATA.find(
-        (c) => c.name === prefillData?.campus && c.status === "active"
-      )?.name || "U Wisara";
+      requested?.status === "coming_soon"
+        ? "U Wisara"
+        : prefillData?.campus || "U Wisara";
     const campusRooms =
       CAMPUSES_DATA.find((c) => c.name === targetCampus)?.rooms || [];
     const targetRoom =
-      campusRooms.find((r) => r.name === prefillData?.room_name)?.name ||
+      prefillData?.room_name ||
       campusRooms[0]?.name ||
       "Room 1";
 
@@ -258,7 +258,8 @@ function BookingFormModalContent({
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [liveRooms, setLiveRooms] = useState<Room[]>(ALL_ROOMS);
+  const [liveRooms, setLiveRooms] = useState<Room[]>([]);
+  const [roomsError, setRoomsError] = useState<string | null>(null);
   const [liveProposals, setLiveProposals] = useState<ActivityProposal[]>([]);
   const [liveSchedules, setLiveSchedules] = useState<ClassSchedule[]>([]);
   const [availabilityState, setAvailabilityState] = useState<{
@@ -288,8 +289,10 @@ function BookingFormModalContent({
       getCurrentProfile(),
     ]).then(([roomsRes, schedulesRes, proposalsRes, profileRes]) => {
       if (cancelled) return;
-      if (roomsRes.data && roomsRes.data.length > 0) {
+      if (roomsRes.data) {
         setLiveRooms(roomsRes.data);
+      } else {
+        setRoomsError(roomsRes.error || "Rooms could not be loaded.");
       }
       if (schedulesRes.data) {
         setLiveSchedules(schedulesRes.data);
@@ -330,18 +333,14 @@ function BookingFormModalContent({
     [formattedEndTime]
   );
 
-  const availableRooms = useMemo(() => {
-    const filtered = liveRooms.filter((r) => r.campus === formData.campus);
-    if (filtered.length > 0) return filtered;
-    return (
-      CAMPUSES_DATA.find((c) => c.name === formData.campus) || CAMPUSES_DATA[0]
-    ).rooms;
-  }, [liveRooms, formData.campus]);
+  const availableRooms = useMemo(
+    () => liveRooms.filter((r) => r.campus === formData.campus),
+    [liveRooms, formData.campus]
+  );
 
+  // No fallback: never book a room other than the one shown as selected.
   const selectedRoom = useMemo(
-    () =>
-      availableRooms.find((r) => r.name === formData.room_name) ||
-      availableRooms[0],
+    () => availableRooms.find((r) => r.name === formData.room_name),
     [availableRooms, formData.room_name]
   );
 
@@ -407,7 +406,14 @@ function BookingFormModalContent({
       };
     }
 
-    if (selectedRoom && selectedRoom.status !== "active") {
+    if (!selectedRoom) {
+      return {
+        hasConflict: true as const,
+        message: roomsError ?? "Please select a room.",
+      };
+    }
+
+    if (selectedRoom.status !== "active") {
       return {
         hasConflict: true as const,
         message: `Room "${selectedRoom.name}" is currently under maintenance.`,
@@ -476,21 +482,6 @@ function BookingFormModalContent({
       };
     }
 
-    if (liveProposals.length === 0 && liveSchedules.length === 0 && !availability) {
-      const check = checkRoomConflict(
-        formData.campus,
-        formData.room_name,
-        startMinutes,
-        endMinutes
-      );
-      if (check.hasConflict && check.conflictingSession) {
-        return {
-          hasConflict: true as const,
-          message: `Collision: "${check.conflictingSession.category}" (${check.conflictingSession.type}) is already scheduled from ${check.conflictingSession.time} in ${formData.room_name}.`,
-        };
-      }
-    }
-
     return { hasConflict: false as const };
   }, [
     formData.campus,
@@ -503,6 +494,7 @@ function BookingFormModalContent({
     availability,
     liveProposals,
     liveSchedules,
+    roomsError,
     editingProposal?.id,
   ]);
 
@@ -554,9 +546,10 @@ function BookingFormModalContent({
       return;
     }
 
-    const targetRoomId =
-      selectedRoom?.id ||
-      `room-${formData.room_name.toLowerCase().replace(/\s+/g, "-")}`;
+    if (!selectedRoom) {
+      setSubmitError(roomsError ?? "Please select a room.");
+      return;
+    }
     setSubmitting(true);
 
     const payload = {
@@ -566,8 +559,8 @@ function BookingFormModalContent({
       description: formData.description,
       expected_attendees: Number(formData.expected_attendees),
       campus: formData.campus,
-      room_id: targetRoomId,
-      room_name: selectedRoom?.name || formData.room_name,
+      room_id: selectedRoom.id,
+      room_name: selectedRoom.name,
       activity_date: formData.activity_date,
       start_time: formattedStartTime,
       end_time: formattedEndTime,
@@ -766,7 +759,7 @@ function BookingFormModalContent({
                 Select Campus
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {CAMPUSES_DATA.map((campus) => {
+                {getCampusTabs(liveRooms).map((campus) => {
                   const isSelected = formData.campus === campus.name;
                   const isComingSoon = campus.status === "coming_soon";
 
@@ -780,10 +773,7 @@ function BookingFormModalContent({
                           const campusLiveRooms = liveRooms.filter(
                             (r) => r.campus === campus.name
                           );
-                          const firstRoom =
-                            campusLiveRooms[0]?.name ||
-                            campus.rooms[0]?.name ||
-                            "";
+                          const firstRoom = campusLiveRooms[0]?.name || "";
                           setFormData({
                             ...formData,
                             campus: campus.name,

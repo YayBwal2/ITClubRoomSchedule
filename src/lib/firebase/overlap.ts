@@ -37,6 +37,7 @@ function assertNoClassScheduleOverlap(
   docs: QueryDocumentSnapshot[],
   input: OverlapCheckInput
 ): void {
+  const today = getTodayYangonDate();
   for (const doc of docs) {
     if (doc.id === input.excludeScheduleId) continue;
     const existing = doc.data() as ClassSchedule;
@@ -46,6 +47,8 @@ function assertNoClassScheduleOverlap(
     if (existing.date && input.activityDate && existing.date !== input.activityDate) {
       continue;
     }
+    // A weekly class cannot clash with a one-off class that is already over
+    if (!input.activityDate && existing.date && existing.date < today) continue;
 
     const { start: existingStart, end: existingEnd } = getTimeWindow(existing);
 

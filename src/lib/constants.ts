@@ -65,32 +65,20 @@ export const CAMPUSES_DATA: CampusConfig[] = [
   },
 ];
 
-// Flat list of all available active rooms
-export const ALL_ROOMS: Room[] = CAMPUSES_DATA.flatMap((c) => c.rooms);
-
-// Upcoming Classes & Activities matching exact image mockup (raw_sources/Upcoming Class and Activity.png)
-export interface UpcomingItem {
-  id: string;
-  time: string; // e.g. "9:00 - 11:00"
-  startMinutes: number; // for conflict checking (e.g. 9:00 = 540)
-  endMinutes: number;   // e.g. 11:00 = 660
-  category: string;
-  room: string;
-  campus: string;
-  type: "BM Class" | "DC Class" | "DCBM Class" | "Club Activity";
-  lecturerOrOrganizer?: string;
+/** Known campuses, followed by any new campus that only exists on live rooms. */
+export function getCampusTabs(rooms: Room[]): CampusConfig[] {
+  const known = new Set(CAMPUSES_DATA.map((campus) => campus.name));
+  const added = [...new Set(rooms.map((room) => room.campus))]
+    .filter((name) => !known.has(name))
+    .map((name): CampusConfig => ({
+      id: name,
+      name,
+      displayName: name,
+      status: "active",
+      rooms: [],
+    }));
+  return [...CAMPUSES_DATA, ...added];
 }
-
-export const UPCOMING_SCHEDULE_DATA: UpcomingItem[] = [
-  { id: "u-1", time: "9:00 - 11:00", startMinutes: 540, endMinutes: 660, category: "Accounting", room: "Room 2", campus: "Panchan Tower", type: "BM Class" },
-  { id: "u-2", time: "11:30 - 1:30", startMinutes: 690, endMinutes: 810, category: "DDOOCP", room: "Room 4", campus: "U Wisara", type: "DC Class" },
-  { id: "u-3", time: "2:00 - 4:00", startMinutes: 840, endMinutes: 960, category: "E-Business", room: "Room 1", campus: "Pyay Campus", type: "DCBM Class" },
-  { id: "u-4", time: "9:00 - 2:00", startMinutes: 540, endMinutes: 840, category: "Song rehearsal", room: "Activity Room", campus: "Panchan Tower", type: "Club Activity" },
-  { id: "u-5", time: "11:30 - 4:00", startMinutes: 690, endMinutes: 960, category: "Software Engineering", room: "Room 3", campus: "U Wisara", type: "DC Class" },
-  { id: "u-6", time: "2:00 - 4:00", startMinutes: 840, endMinutes: 960, category: "Art Workshop", room: "Room 5", campus: "U Wisara", type: "Club Activity" },
-  { id: "u-7", time: "9:00 - 11:00", startMinutes: 540, endMinutes: 660, category: "OOSAD", room: "Room 2", campus: "Pyay Campus", type: "DC Class" },
-  { id: "u-8", time: "11:00 - 4:00", startMinutes: 660, endMinutes: 960, category: "IT Project Meeting", room: "Room 6", campus: "Panchan Tower", type: "Club Activity" },
-];
 
 // Helper to convert "HH:MM AM/PM" or "HH:MM" string to minutes from midnight
 export function timeStringToMinutes(timeStr: string): number {
@@ -107,34 +95,4 @@ export function minutesToDisplayTime(minutes: number): string {
   else if (h > 12) h -= 12;
   const minStr = m < 10 ? `0${m}` : `${m}`;
   return `${h}:${minStr} ${period}`;
-}
-
-// Collision Checker: Check if a requested room in a campus is occupied at a given time window
-export function checkRoomConflict(
-  campus: string,
-  roomName: string,
-  startMinutes: number,
-  endMinutes: number
-): { hasConflict: boolean; conflictingSession?: UpcomingItem } {
-  // Normalize strings
-  const normCampus = campus.toLowerCase().trim();
-  const normRoom = roomName.toLowerCase().trim();
-
-  for (const item of UPCOMING_SCHEDULE_DATA) {
-    const itemCampus = item.campus.toLowerCase().trim();
-    const itemRoom = item.room.toLowerCase().trim();
-
-    // Check if same campus and room
-    const campusMatch = itemCampus.includes(normCampus) || normCampus.includes(itemCampus);
-    const roomMatch = itemRoom.replace(/\s+/g, "") === normRoom.replace(/\s+/g, "");
-
-    if (campusMatch && roomMatch) {
-      // Check time overlap: (StartA < EndB) && (EndA > StartB)
-      if (startMinutes < item.endMinutes && endMinutes > item.startMinutes) {
-        return { hasConflict: true, conflictingSession: item };
-      }
-    }
-  }
-
-  return { hasConflict: false };
 }
