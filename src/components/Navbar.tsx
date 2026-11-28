@@ -4,7 +4,17 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu, X, Calendar, BookOpen, ShieldCheck, User, LogOut } from "lucide-react";
+import {
+  Menu,
+  X,
+  Calendar,
+  BookOpen,
+  ShieldCheck,
+  Settings,
+  LayoutDashboard,
+  User,
+  LogOut,
+} from "lucide-react";
 import { getCurrentProfile } from "@/actions/profiles";
 import { signOutAndClearSession } from "@/lib/firebase/auth-client";
 import { UserRole } from "@/types/database";
@@ -69,17 +79,19 @@ export default function Navbar() {
 
   // Navigation Links based on logged-in portal role:
   // - Coordinator: Bookings, Room Schedule
-  // - Admin: Admin Portal, Bookings, Room Schedule
-  // - SSE: Room Schedule
+  // - Admin: Admin Portal, Management, Bookings, Room Schedule
+  // - SSE: Overview, Room Schedule
   const navItems: NavItem[] =
     currentRole === "admin"
       ? [
           { label: "Admin Portal", href: "/admin", icon: ShieldCheck },
+          { label: "Management", href: "/overview", icon: Settings },
           { label: "Bookings", href: "/bookings", icon: BookOpen },
           { label: "Room Schedule", href: "/schedule", icon: Calendar },
         ]
       : currentRole === "sse"
       ? [
+          { label: "Overview", href: "/overview", icon: LayoutDashboard },
           { label: "Room Schedule", href: "/schedule", icon: Calendar },
         ]
       : [
@@ -94,7 +106,11 @@ export default function Navbar() {
       ? "SSE"
       : "Coordinator";
 
-  const isCurrentActive = (href: string) => pathname === href;
+  // The management link stays highlighted on all of its sections.
+  const isCurrentActive = (href: string) =>
+    pathname === href ||
+    (href === "/overview" &&
+      ["/rooms", "/timetable", "/users"].includes(pathname));
 
   const handleNewBookingClick = (e: React.MouseEvent) => {
     if (pathname === "/bookings") {

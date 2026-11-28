@@ -192,3 +192,25 @@ test("internal errors are not sent to the browser", async () => {
     assert.equal(errorMessage(new Error("Room not found."), "Failed"), "Room not found.");
   } finally { console.error = log; }
 });
+
+test("only admins can grant access, and only to existing accounts", async () => {
+  globalThis.__auth = {
+    getUserByEmail: async (email) => {
+      if (email === "new@example.test") return { uid: "new-uid" };
+      throw Object.assign(new Error("missing"), { code: "auth/user-not-found" });
+    },
+  };
+  const request = { email: " New@Example.test ", full_name: "New Person", role: "sse" };
+  for (const role of ["sse", "coordinator", null]) {
+    as(role);
+    fails(await A.grantUserAccess(request), role ? /Forbidden/ : /Unauthorized/);
+  }
+  as("admin");
+  fails(await A.grantUserAccess({ ...request, email: "ghost@example.test" }), /No sign-in account/);
+  fails(await A.grantUserAccess({ ...request, role: "owner" }), /valid role/);
+  fails(await A.grantUserAccess({ ...request, email: "bad" }), /valid email/);
+  ok(await A.grantUserAccess(request));
+  assert.equal(get("profiles", "new-uid").role, "sse");
+  assert.equal(get("profiles", "new-uid").is_active, true);
+  fails(await A.grantUserAccess(request), /already has a profile/);
+});

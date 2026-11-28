@@ -2,6 +2,7 @@
 
 import {
   COLLECTIONS,
+  buildAuditCreateFields,
   buildAuditUpdateFields,
   getDayOfWeekFromDate,
   getTimeWindow,
@@ -19,13 +20,16 @@ import {
   assertNoRoomOverlap,
   writeAuditLogInTransaction,
 } from "@/lib/firebase/overlap";
+import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import {
   ActivityProposal,
   Booking,
   ClassSchedule,
   DayOfWeek,
+  Profile,
   ProposalStatus,
   RoomBusySlot,
+  UserRole,
 } from "@/types/database";
 
 /*
@@ -563,5 +567,92 @@ export async function deleteClassSchedule(
       success: false,
       error: errorMessage(err, "Failed to delete class schedule"),
     };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Users: grant access (Admin only). Role and status changes are in profiles.ts.
+// ---------------------------------------------------------------------------
+
+/**
+ * Give an existing Firebase Authentication account a profile and role. The
+ * account and its password are created in Firebase, never through this app.
+ */
+export async function grantUserAccess(payload: {
+  email: string;
+  full_name: string;
+  role: UserRole;
+  club_name?: string | null;
+}): Promise<{ success: boolean; error: string | null }> {
+  try {
+    const auth = await requireActor(
+      ADMIN_ROLES,
+      "Forbidden: Only Admins can grant access."
+    );
+    if (!auth.ok) return { success: false, error: auth.error };
+
+    const text = (value: unknown) =>
+      typeof value === "string" ? value.trim() : "";
+    const email = text(payload?.email).toLowerCase();
+    const fullName = text(payload?.full_name);
+    const clubName = text(payload?.club_name);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { success: false, error: "Please enter a valid email address." };
+    }
+    if (!fullName || fullName.length > 120) {
+      return { success: false, error: "Full name must be 1 to 120 characters." };
+    }
+    if (clubName.length > 120) {
+      return { success: false, error: "Club name must be 120 characters or fewer." };
+    }
+    if (!["coordinator", "sse", "admin"].includes(payload.role)) {
+      return { success: false, error: "Please select a valid role." };
+    }
+
+    let uid: string;
+    try {
+      uid = (await getFirebaseAdmin().auth.getUserByEmail(email)).uid;
+    } catch (err) {
+      if ((err as { code?: string }).code !== "auth/user-not-found") throw err;
+      return {
+        success: false,
+        error:
+          "No sign-in account uses that email. Create it in Firebase Authentication first.",
+      };
+    }
+
+    const { actor, db } = auth;
+    const ref = db.collection(COLLECTIONS.PROFILES).doc(uid);
+
+    await db.runTransaction(async (tx) => {
+      if ((await tx.get(ref)).exists) {
+        throw new Error(
+          "This account already has a profile. Change its role or status instead."
+        );
+      }
+      const profile: Profile = {
+        id: uid,
+        email,
+        full_name: fullName,
+        role: payload.role,
+        club_name: clubName || null,
+        phone_number: null,
+        is_active: true,
+        ...buildAuditCreateFields(actor.uid),
+      };
+      tx.set(ref, profile);
+      writeAuditLogInTransaction(tx, db, {
+        collection: "profiles",
+        document_id: uid,
+        action: "create",
+        actor_id: actor.uid,
+        actor_role: actor.role,
+        details: { role: payload.role },
+      });
+    });
+
+    return { success: true, error: null };
+  } catch (err) {
+    return { success: false, error: errorMessage(err, "Failed to grant access") };
   }
 }
