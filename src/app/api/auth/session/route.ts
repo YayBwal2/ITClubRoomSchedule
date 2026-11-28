@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getFirebaseAdmin, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
 import { COLLECTIONS } from "@/lib/firebase/collections";
+import { isRateLimited } from "@/lib/rate-limit";
 import { Profile } from "@/types/database";
 
 const SESSION_COOKIE_NAME = "cfss_session";
@@ -36,6 +37,13 @@ export async function POST(request: Request) {
     const body = (await request.json()) as { idToken?: unknown };
     if (typeof body?.idToken !== "string" || !body.idToken) {
       return fail("Missing idToken.", 400);
+    }
+
+    // Generous, because a whole campus may share one public address.
+    const address =
+      request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+    if (isRateLimited(`session:${address}`, 60, 60_000)) {
+      return fail("Too many sign-in attempts. Please wait a minute.", 429);
     }
 
     const { auth, db } = getFirebaseAdmin();

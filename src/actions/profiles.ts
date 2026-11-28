@@ -7,6 +7,7 @@ import {
 } from "@/lib/firebase/collections";
 import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import { writeAuditLogInTransaction } from "@/lib/firebase/overlap";
+import { isRateLimited } from "@/lib/rate-limit";
 import { Profile, UserRole } from "@/types/database";
 
 const USER_ROLES: readonly UserRole[] = ["coordinator", "sse", "admin"];
@@ -65,6 +66,12 @@ export async function updateOwnProfile(payload: {
   try {
     const auth = await requireActor();
     if (!auth.ok) return { success: false, error: auth.error };
+    if (isRateLimited(`profile:${auth.actor.uid}`, 20, 60_000)) {
+      return {
+        success: false,
+        error: "Too many requests. Please wait a minute and try again.",
+      };
+    }
 
     const fullName = optionalText(payload?.full_name, 120);
     const clubName = optionalText(payload?.club_name, 120);

@@ -21,6 +21,7 @@ import {
   hasRequiredRole,
   writeAuditLogInTransaction,
 } from "@/lib/firebase/overlap";
+import { isRateLimited } from "@/lib/rate-limit";
 import {
   ActivityProposal,
   Booking,
@@ -46,6 +47,8 @@ type ProposalWriteInput = Omit<
   | "cancelled_by"
 > & { coordinator_id?: string };
 
+const TOO_MANY_REQUESTS =
+  "Too many requests. Please wait a minute and try again.";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function getTodayYangonDate(): string {
@@ -412,6 +415,9 @@ export async function createActivityProposal(
       "Forbidden: SSE accounts have view-only access and cannot submit proposals."
     );
     if (!auth.ok) return { success: false, error: auth.error };
+    if (isRateLimited(`proposal:${auth.actor.uid}`, 20, 60_000)) {
+      return { success: false, error: TOO_MANY_REQUESTS };
+    }
 
     const { actor, db } = auth;
     const validated = validateProposalInput(proposal, actor.profile.full_name);
@@ -487,6 +493,9 @@ export async function updateActivityProposal(
       "Forbidden: SSE accounts have view-only access and cannot edit proposals."
     );
     if (!auth.ok) return { success: false, error: auth.error };
+    if (isRateLimited(`proposal:${auth.actor.uid}`, 20, 60_000)) {
+      return { success: false, error: TOO_MANY_REQUESTS };
+    }
 
     if (!proposalId.trim()) {
       return { success: false, error: "Invalid proposal ID." };
@@ -582,6 +591,9 @@ export async function cancelActivityProposal(
       "Forbidden: SSE accounts have view-only access and cannot cancel proposals."
     );
     if (!auth.ok) return { success: false, error: auth.error };
+    if (isRateLimited(`proposal:${auth.actor.uid}`, 20, 60_000)) {
+      return { success: false, error: TOO_MANY_REQUESTS };
+    }
 
     if (!proposalId.trim()) {
       return { success: false, error: "Invalid proposal ID." };
