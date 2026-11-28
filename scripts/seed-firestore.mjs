@@ -1,10 +1,16 @@
 /**
  * Idempotent Firestore & Firebase Auth Seed Script for CFSS
  *
+ * Creates demo accounts and data. Use it on a development project only.
+ *
  * Usage:
  *   1. Fill in FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY
  *      (or FIREBASE_SERVICE_ACCOUNT_KEY) in `.env.local`
- *   2. Run: `npm run seed`
+ *   2. Set SEED_USER_PASSWORD (12+ characters) and SEED_CONFIRM_PROJECT (the
+ *      project ID you intend to seed) in `.env.local`
+ *   3. Run: `npm run seed`
+ *
+ * Existing accounts and profiles are left unchanged.
  */
 
 import fs from "node:fs";
@@ -85,12 +91,46 @@ const audit = {
   updated_by: SEED_ACTOR,
 };
 
-const DEFAULT_TEST_PASSWORD = "Password123!";
+const MIN_PASSWORD_LENGTH = 12;
+
+/**
+ * Refuse to run unless the operator named the target project and chose a
+ * password. Never put a default password in this file.
+ */
+function requireSafeSeedSettings() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Refusing to seed while NODE_ENV is production.");
+  }
+
+  const password = process.env.SEED_USER_PASSWORD || "";
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw new Error(
+      `Set SEED_USER_PASSWORD in .env.local (at least ${MIN_PASSWORD_LENGTH} characters).`
+    );
+  }
+
+  const usingEmulators = Boolean(
+    process.env.FIRESTORE_EMULATOR_HOST &&
+      process.env.FIREBASE_AUTH_EMULATOR_HOST
+  );
+  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+  const projectId =
+    rawJson && !rawJson.startsWith("your-")
+      ? JSON.parse(rawJson).project_id
+      : process.env.FIREBASE_PROJECT_ID ||
+        process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  if (!usingEmulators && process.env.SEED_CONFIRM_PROJECT !== projectId) {
+    throw new Error(
+      `This writes demo accounts into project "${projectId}". If that is a development project, set SEED_CONFIRM_PROJECT to its ID.`
+    );
+  }
+
+  return password;
+}
 
 const SEED_USERS = [
   {
     email: "admin@sfic.edu.mm",
-    password: DEFAULT_TEST_PASSWORD,
     full_name: "School Operations Admin",
     role: "admin",
     club_name: null,
@@ -98,7 +138,6 @@ const SEED_USERS = [
   },
   {
     email: "sse@sfic.edu.mm",
-    password: DEFAULT_TEST_PASSWORD,
     full_name: "Student Services Executive",
     role: "sse",
     club_name: null,
@@ -106,7 +145,6 @@ const SEED_USERS = [
   },
   {
     email: "coordinator@sfic.edu.mm",
-    password: DEFAULT_TEST_PASSWORD,
     full_name: "Aung Kaung Myat",
     role: "coordinator",
     club_name: "IT Club",
@@ -219,7 +257,7 @@ const SEED_CLASS_SCHEDULES = [
   },
 ];
 
-async function ensureAuthUsersAndProfiles(auth, db) {
+async function ensureAuthUsersAndProfiles(auth, db, password) {
   const uidByRole = {};
   const profiles = [];
 
@@ -227,10 +265,11 @@ async function ensureAuthUsersAndProfiles(auth, db) {
     let userRecord;
     try {
       userRecord = await auth.getUserByEmail(user.email);
-    } catch {
+    } catch (err) {
+      if (err?.code !== "auth/user-not-found") throw err;
       userRecord = await auth.createUser({
         email: user.email,
-        password: user.password,
+        password,
         displayName: user.full_name,
       });
     }
@@ -253,11 +292,16 @@ async function ensureAuthUsersAndProfiles(auth, db) {
   for (const legacyId of ["seed-admin-1", "seed-sse-1", "seed-coord-1"]) {
     batch.delete(db.collection("profiles").doc(legacyId));
   }
+  let created = 0;
   for (const profile of profiles) {
-    batch.set(db.collection("profiles").doc(profile.id), profile, { merge: true });
+    const ref = db.collection("profiles").doc(profile.id);
+    // Never overwrite: that would undo a deactivation or a role change.
+    if ((await ref.get()).exists) continue;
+    batch.set(ref, profile);
+    created += 1;
   }
   await batch.commit();
-  console.log(`Synced ${profiles.length} Firebase Auth users & Firestore profiles.`);
+  console.log(`Created ${created} of ${profiles.length} demo profiles.`);
 
   return uidByRole;
 }
@@ -273,8 +317,10 @@ async function seedCollection(db, collectionName, items) {
 }
 
 async function main() {
+  loadEnvLocal();
+  const password = requireSafeSeedSettings();
   const { auth, db } = initAdminServices();
-  const uidByRole = await ensureAuthUsersAndProfiles(auth, db);
+  const uidByRole = await ensureAuthUsersAndProfiles(auth, db, password);
 
   const seedProposals = [
     {
