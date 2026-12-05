@@ -26,7 +26,7 @@ import {
   roomSegments,
 } from "@/lib/day-timeline";
 import { subscribeScheduleUpdates } from "@/lib/schedule-sync";
-import { getScheduleBoard } from "@/actions/bookings";
+import { getScheduleBoard, getScheduleVersion } from "@/actions/bookings";
 import { loadCurrentProfile } from "@/lib/profile-cache";
 import { canEditTimetable } from "@/lib/permissions";
 import { DaySchedule, Room } from "@/types/database";
@@ -53,8 +53,12 @@ interface GridSessionItem {
   hidden?: boolean;
 }
 
-// Backstop only: the grid also reloads on window focus and after any change.
-const REFRESH_INTERVAL_MS = 60_000;
+// Every minute the grid asks whether anything changed (one read) and reloads
+// only if so. A full reload every 10 minutes also catches changes made outside
+// the app, such as in the Firebase console. It also reloads on window focus
+// and after your own changes.
+const CHECK_INTERVAL_MS = 60_000;
+const FULL_RELOAD_MS = 10 * 60_000;
 
 const subscribeNothing = () => () => {};
 
@@ -158,6 +162,9 @@ export default function CalendarGrid() {
   } | null>(null);
   // Only the newest request may update the grid.
   const latestRequest = useRef(0);
+  /** The change marker the grid was last loaded at, and when. */
+  const seenVersion = useRef<string | null>(null);
+  const lastFullLoad = useRef(0);
 
   const loadScheduleData = useCallback(async () => {
     if (!selectedDate) return;
@@ -165,12 +172,19 @@ export default function CalendarGrid() {
     const saved = localStorage.getItem("cfss_current_role");
 
     try {
+      // Read the marker first, so a change made during this load is still
+      // seen as new at the next check.
+      const version = await getScheduleVersion().catch(() => ({ data: null }));
       const [profileRes, board] = await Promise.all([
         loadCurrentProfile(),
         getScheduleBoard(selectedDate),
       ]);
 
       if (request !== latestRequest.current) return;
+      if (board.data) {
+        seenVersion.current = version.data;
+        lastFullLoad.current = Date.now();
+      }
 
       if (profileRes.data) {
         setCurrentRole(profileRes.data.role);
@@ -217,11 +231,21 @@ export default function CalendarGrid() {
       void loadScheduleData();
     });
 
-    const interval = setInterval(() => {
-      if (!document.hidden) {
+    const interval = setInterval(async () => {
+      if (document.hidden) return;
+      if (Date.now() - lastFullLoad.current >= FULL_RELOAD_MS) {
+        void loadScheduleData();
+        return;
+      }
+      try {
+        const version = await getScheduleVersion();
+        if (version.data === null || version.data !== seenVersion.current) {
+          void loadScheduleData();
+        }
+      } catch {
         void loadScheduleData();
       }
-    }, REFRESH_INTERVAL_MS);
+    }, CHECK_INTERVAL_MS);
 
     return () => {
       latestRequest.current += 1;

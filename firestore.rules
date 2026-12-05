@@ -1,66 +1,15 @@
 rules_version = '2';
 
-// All writes go through Server Actions. They use the Admin SDK, which these
-// rules do not restrict, and they apply validation, clash checks and audit
-// logging. Browsers therefore get read access only.
+// The browser never reads or writes Firestore. Every read and write goes
+// through the app's server (Server Actions), which uses the Firebase Admin SDK.
+// The Admin SDK is not limited by these rules, and the server checks who is
+// signed in, their role, clashes and audit logging itself.
+//
+// So browsers get no access at all. The web API key in the app is public by
+// design; with these rules it cannot be used to read or change any data, even
+// by someone who signs up for an account on their own.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
-    }
-
-    function profilePath() {
-      return /databases/$(database)/documents/profiles/$(request.auth.uid);
-    }
-
-    function isActive() {
-      return isSignedIn() &&
-        exists(profilePath()) &&
-        get(profilePath()).data.get('is_active', true) == true;
-    }
-
-    function hasRole(role) {
-      return isActive() && get(profilePath()).data.role == role;
-    }
-
-    function isStaff() { return hasRole('admin') || hasRole('sse'); }
-
-    // 1. Profiles: own profile, or any profile for Admin and SSE
-    match /profiles/{userId} {
-      allow read: if isOwner(userId) || isStaff();
-      allow write: if false;
-    }
-
-    // 2. Rooms & Class Schedules: any active user
-    match /rooms/{roomId} {
-      allow read: if isActive();
-      allow write: if false;
-    }
-
-    match /class_schedules/{scheduleId} {
-      allow read: if isActive();
-      allow write: if false;
-    }
-
-    // 3. Activity Proposals: they hold contact, budget and supplier details, so
-    //    only staff and the submitting coordinator may read them. Others see
-    //    approved events through Server Actions, without those details.
-    match /activity_proposals/{proposalId} {
-      allow read: if isStaff() ||
-        (isActive() && resource.data.coordinator_id == request.auth.uid);
-      allow write: if false;
-    }
-
-    // 4. Audit Logs: Admin & SSE
-    match /audit_logs/{logId} {
-      allow read: if isStaff();
-      allow write: if false;
-    }
-
     match /{document=**} {
       allow read, write: if false;
     }

@@ -48,3 +48,6 @@ next-env.d.ts
 
 # Old club names saved by `npm run relabel:clubs -- --apply`
 relabel-backup-*.json
+
+# Server guide: has the server address, and this repository is public
+CFSS-Server-Guide-*.pdf

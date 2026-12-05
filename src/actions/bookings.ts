@@ -529,6 +529,27 @@ export async function getScheduleBoard(date: string): Promise<{
 }
 
 /**
+ * A marker that changes whenever bookings, classes or rooms change: the id of
+ * the newest history entry, since every saved change writes one in the same
+ * step. The Room schedule checks this once a minute (one read) and reloads the
+ * whole day (about 40 reads) only when it differs.
+ */
+export async function getScheduleVersion(): Promise<{ data: string | null; error: string | null }> {
+  try {
+    const auth = await requireActor();
+    if (!auth.ok) return { data: null, error: auth.error };
+    const snap = await auth.db
+      .collection(COLLECTIONS.AUDIT_LOGS)
+      .orderBy("created_at", "desc")
+      .limit(1)
+      .get();
+    return { data: snap.docs[0]?.id ?? "", error: null };
+  } catch (err) {
+    return { data: null, error: errorMessage(err, "Failed to check for changes") };
+  }
+}
+
+/**
  * Fetch only proposals submitted by the currently signed-in coordinator (or admin).
  */
 export async function getMyActivityProposals(): Promise<{
