@@ -83,8 +83,8 @@ export default function ProfilePage() {
     if (passwords.next !== passwords.confirm) {
       return fail("The new passwords do not match.");
     }
-    if (passwords.next.length < 6) {
-      return fail("The password must be at least 6 characters long.");
+    if (passwords.next.length < 8) {
+      return fail("The password must be at least 8 characters long.");
     }
 
     setIsSaving(true);

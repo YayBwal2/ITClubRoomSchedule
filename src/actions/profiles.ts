@@ -5,6 +5,7 @@ import {
   buildAuditUpdateFields,
   isDocumentId,
 } from "@/lib/firebase/collections";
+import { getAuthenticatedActor } from "@/lib/firebase/admin";
 import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import { writeAuditLogInTransaction } from "@/lib/firebase/overlap";
 import { clubTakenMessage, findClubOwner, relabelClubRequests } from "@/lib/firebase/club-accounts";
@@ -27,9 +28,11 @@ export async function getCurrentProfile(): Promise<{
   error: string | null;
 }> {
   try {
-    const auth = await requireActor();
-    if (!auth.ok) return { data: null, error: auth.error };
-    return { data: auth.actor.profile, error: null };
+    // Not requireActor: an account that must choose a new password still
+    // needs its profile, to be sent to the new-password screen.
+    const actor = await getAuthenticatedActor();
+    if (!actor) return { data: null, error: "Unauthorized. Please log in first." };
+    return { data: actor.profile, error: null };
   } catch (err) {
     return { data: null, error: errorMessage(err, "Failed to fetch current profile") };
   }

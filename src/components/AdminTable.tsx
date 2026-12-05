@@ -4,6 +4,8 @@ import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { reviewActivityProposal } from "@/actions/admin";
 import { getActivityProposals, resendRequestEmail } from "@/actions/bookings";
+import { getPasswordResetRequests } from "@/actions/passwords";
+import Link from "next/link";
 import { loadCurrentProfile } from "@/lib/profile-cache";
 import { canReviewRequests, homePath } from "@/lib/permissions";
 import { notifyScheduleUpdated } from "@/lib/schedule-sync";
@@ -64,6 +66,8 @@ export default function AdminTable() {
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [canReview, setCanReview] = useState(false);
   const [isRejecting, setIsRejecting] = useState(false);
+  // People waiting for a temporary password (Admins only).
+  const [passwordRequests, setPasswordRequests] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,6 +75,13 @@ export default function AdminTable() {
       .then(([profileRes, proposalsRes]) => {
         if (cancelled) return;
 
+        if (profileRes.data?.role === "admin") {
+          getPasswordResetRequests()
+            .then((res) => {
+              if (!cancelled) setPasswordRequests(res.data?.length ?? 0);
+            })
+            .catch(() => undefined);
+        }
         if (profileRes.data) {
           // An SSE without the club duty has nothing to do here.
           if (profileRes.data.role === "sse" && !canReviewRequests(profileRes.data)) {
@@ -210,6 +221,19 @@ export default function AdminTable() {
           >
             Log in
           </a>
+        </div>
+      )}
+
+      {passwordRequests > 0 && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span>
+            {passwordRequests === 1
+              ? "1 person asked for a new password."
+              : `${passwordRequests} people asked for a new password.`}
+          </span>
+          <Link href="/users" className="font-semibold underline underline-offset-2">
+            Open Users
+          </Link>
         </div>
       )}
 

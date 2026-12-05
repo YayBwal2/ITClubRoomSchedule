@@ -1,7 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { grantUserAccess } from "@/actions/admin";
+import {
+  adminDismissPasswordReset,
+  adminSetTemporaryPassword,
+  getPasswordResetRequests,
+} from "@/actions/passwords";
+import { formatDate } from "@/lib/format";
+import { formatClock } from "@/lib/day-timeline";
 import {
   adminSetClubName,
   adminSetSseDuties,
@@ -9,7 +16,7 @@ import {
   getProfiles,
 } from "@/actions/profiles";
 import { SSE_DUTIES } from "@/lib/permissions";
-import { Profile, SseDuty, UserRole } from "@/types/database";
+import { PasswordResetRequest, Profile, SseDuty, UserRole } from "@/types/database";
 import {
   DataState,
   Field,
@@ -20,6 +27,7 @@ import {
   inputClass,
   primaryButton,
   secondaryButton,
+  smallButton,
   useAction,
   useCurrentUser,
   useServerData,
@@ -40,14 +48,120 @@ const EMPTY_FORM = {
   temporary_password: "",
 };
 
+/** Easy to read aloud and type: no 0/O, 1/l/I. */
+function makeTemporaryPassword(): string {
+  const letters = "abcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const chars = Array.from(bytes, (b) => letters[b % letters.length]);
+  return [chars.slice(0, 4), chars.slice(4, 8), chars.slice(8)].map((c) => c.join("")).join("-");
+}
+
+/** "6 Dec 2026, 1:41 AM", in Yangon time like the rest of the app */
+function askedAt(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const [hour, minute] = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "Asia/Yangon",
+  })
+    .format(date)
+    .split(":")
+    .map(Number);
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Yangon" }).format(date);
+  return `${formatDate(day)}, ${formatClock(hour * 60 + minute)}`;
+}
+
+/** Type or make a temporary password, then save it. It stays visible so it can be written down. */
+function TemporaryPasswordForm({
+  name,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  name: string;
+  busy: boolean;
+  onSave: (password: string) => void;
+  onCancel: () => void;
+}) {
+  const [password, setPassword] = useState(makeTemporaryPassword);
+  return (
+    <form
+      className="mt-2 flex flex-wrap items-end gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(password);
+      }}
+    >
+      <label className="text-sm text-stone-700">
+        <span className="mb-1 block">Temporary password for {name}</span>
+        <input
+          required
+          minLength={8}
+          maxLength={128}
+          autoComplete="off"
+          spellCheck={false}
+          className={`${inputClass} !w-52 font-mono`}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </label>
+      <button type="button" onClick={() => setPassword(makeTemporaryPassword())} className={smallButton}>
+        New one
+      </button>
+      <button type="submit" disabled={busy} className={primaryButton}>
+        {busy ? "Saving..." : "Save"}
+      </button>
+      <button type="button" onClick={onCancel} className={secondaryButton}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
 export default function UsersManager() {
   const profiles = useServerData(getProfiles);
   const { user, isAdmin } = useCurrentUser();
-  const { busy, notice, run } = useAction(profiles.reload);
+  // Only Admins may see password requests; others never ask for them.
+  const loadRequests = useCallback(
+    () =>
+      isAdmin
+        ? getPasswordResetRequests()
+        : Promise.resolve({ data: [] as PasswordResetRequest[], error: null }),
+    [isAdmin]
+  );
+  const requests = useServerData(loadRequests);
+  const { reload: reloadProfiles } = profiles;
+  const { reload: reloadRequests } = requests;
+  const reloadAll = useCallback(() => {
+    reloadProfiles();
+    reloadRequests();
+  }, [reloadProfiles, reloadRequests]);
+  const { busy, notice, run } = useAction(reloadAll);
   const [form, setForm] = useState(EMPTY_FORM);
   const [showPassword, setShowPassword] = useState(false);
   // The account whose club is being changed, and the new name.
   const [clubEdit, setClubEdit] = useState<{ id: string; value: string } | null>(null);
+  // Where a temporary password is being typed: "request:<id>" or "user:<id>".
+  const [resetFor, setResetFor] = useState<string | null>(null);
+
+  const saveTemporaryPassword = async (id: string, name: string, password: string) => {
+    const saved = await run(
+      () => adminSetTemporaryPassword(id, password),
+      () =>
+        `Temporary password for ${name}: ${password}. Give it to them in person. They will choose their own when they sign in.`
+    );
+    if (saved) setResetFor(null);
+  };
+
+  const dismissRequest = (request: PasswordResetRequest) => {
+    if (!window.confirm(`Remove ${request.full_name}'s request without changing the password?`)) return;
+    void run(
+      () => adminDismissPasswordReset(request.id),
+      () => `${request.full_name}'s request was removed.`
+    );
+  };
 
   const handleGrant = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,7 +169,7 @@ export default function UsersManager() {
       () => grantUserAccess(form),
       (res) =>
         res.created
-          ? `Account created for ${form.email}. Give them the temporary password; they can change it on their Profile page.`
+          ? `Account created for ${form.email}. Give them the temporary password in person; they will choose their own when they first sign in.`
           : `${form.email} can now sign in.`
     );
     if (saved) {
@@ -109,7 +223,7 @@ export default function UsersManager() {
           <h2 className="font-semibold text-stone-900">Add a user</h2>
           <p className="text-sm text-stone-600">
             For a new person, enter a temporary password: their sign-in account is created and you
-            give them the password. They can change it on their Profile page. If the email already
+            give them the password in person. They choose their own when they first sign in. If the email already
             has a sign-in account, leave the password empty to give it access. Each club has one
             coordinator account.
           </p>
@@ -184,6 +298,68 @@ export default function UsersManager() {
             </label>
           </div>
         </form>
+      )}
+
+      {isAdmin && requests.data && requests.data.length > 0 && (
+        <section data-animate="rise" className={`${cardClass} space-y-3 border-amber-300 bg-amber-50/40 p-6`}>
+          <h2 className="font-semibold text-stone-900">
+            Password requests{" "}
+            <span className={badge("butter")}>{requests.data.length}</span>
+          </h2>
+          <p className="text-sm text-stone-600">
+            These people pressed &ldquo;Forgot password?&rdquo; on the sign-in page. Make sure it is
+            really them, then give the temporary password in person, or by a phone number you
+            already know. Never send it to contact details from a request. They choose their own
+            password when they sign in.
+          </p>
+          <ul className="divide-y divide-amber-200">
+            {requests.data.map((request) => (
+              <li key={request.id} className="py-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-stone-900">{request.full_name}</div>
+                    <div className="text-sm text-stone-600">
+                      {request.email}
+                      {request.club_name ? ` · ${request.club_name}` : ""}
+                    </div>
+                    <div className="text-xs text-stone-500">
+                      Asked {askedAt(request.last_requested_at)}
+                      {request.times > 1 ? ` · ${request.times} times` : ""}
+                    </div>
+                  </div>
+                  {resetFor !== `request:${request.id}` && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setResetFor(`request:${request.id}`)}
+                        className={primaryButton}
+                      >
+                        Set temporary password
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => dismissRequest(request)}
+                        className={secondaryButton}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {resetFor === `request:${request.id}` && (
+                  <TemporaryPasswordForm
+                    name={request.full_name}
+                    busy={busy}
+                    onSave={(password) => saveTemporaryPassword(request.id, request.full_name, password)}
+                    onCancel={() => setResetFor(null)}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <div className={`${cardClass} overflow-x-auto`}>
@@ -282,20 +458,44 @@ export default function UsersManager() {
                     )}
                   </td>
                   <td data-label="Status" className={cell}>
-                    <span className={badge(active ? "mint" : "rose")}>
-                      {active ? "Active" : "Deactivated"}
-                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      <span className={badge(active ? "mint" : "rose")}>
+                        {active ? "Active" : "Deactivated"}
+                      </span>
+                      {profile.must_change_password && (
+                        <span className={badge("butter")}>Temporary password</span>
+                      )}
+                    </div>
                   </td>
                   {isAdmin && (
                     <td className={cell}>
-                      <button
-                        type="button"
-                        disabled={busy || self}
-                        onClick={() => toggleActive(profile)}
-                        className={secondaryButton}
-                      >
-                        {active ? "Deactivate" : "Activate"}
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busy || self || !active}
+                          onClick={() => setResetFor(`user:${profile.id}`)}
+                          className={smallButton}
+                          title={self ? "Change your own password on your Profile page" : undefined}
+                        >
+                          Reset password
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || self}
+                          onClick={() => toggleActive(profile)}
+                          className={smallButton}
+                        >
+                          {active ? "Deactivate" : "Activate"}
+                        </button>
+                      </div>
+                      {resetFor === `user:${profile.id}` && (
+                        <TemporaryPasswordForm
+                          name={profile.full_name}
+                          busy={busy}
+                          onSave={(password) => saveTemporaryPassword(profile.id, profile.full_name, password)}
+                          onCancel={() => setResetFor(null)}
+                        />
+                      )}
                     </td>
                   )}
                 </tr>

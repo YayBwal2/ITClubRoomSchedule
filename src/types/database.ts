@@ -42,7 +42,26 @@ export interface Profile extends AuditFields {
   club_name?: string | null;
   phone_number?: string | null;
   is_active?: boolean;
+  /** Set when an Admin gives a temporary password; the next sign-in must choose a new one */
+  must_change_password?: boolean;
   created_at: string;
+}
+
+/**
+ * Someone who forgot their password asked an Admin for a new one
+ * (Firestore collection: `password_resets`, doc id = the account's UID).
+ * No email is sent: the Admin gives a temporary password in person.
+ */
+export interface PasswordResetRequest {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  club_name?: string | null;
+  /** When it was first asked for, and the latest time */
+  requested_at: string;
+  last_requested_at: string;
+  times: number;
 }
 
 // Room Details (Firestore collection: `rooms`)

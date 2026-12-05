@@ -8,6 +8,9 @@ import { hasRequiredRole } from "@/lib/firebase/overlap";
 import { canEditTimetable, canReviewRequests } from "@/lib/permissions";
 import { ActivityProposal, Booking, UserRole } from "@/types/database";
 
+export const MUST_CHANGE_PASSWORD =
+  "Please choose a new password first.";
+
 export type ActorCheckResult =
   | { ok: true; actor: AuthenticatedActor; db: Firestore }
   | { ok: false; error: string };
@@ -22,6 +25,11 @@ export async function requireActor(
   const actor = await getAuthenticatedActor();
   if (!actor) {
     return { ok: false, error: "Unauthorized. Please log in first." };
+  }
+  // After an Admin sets a temporary password, nothing else works until the
+  // owner chooses their own (src/actions/passwords.ts, setNewPassword).
+  if (actor.profile.must_change_password) {
+    return { ok: false, error: MUST_CHANGE_PASSWORD };
   }
 
   if (allowedRoles && !hasRequiredRole(actor.role, allowedRoles)) {

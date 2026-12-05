@@ -722,7 +722,7 @@ async function changeSkippedDate(
 /**
  * Give an account a profile and role. When no sign-in account uses the email,
  * one is created with the temporary password the Admin hands to its owner,
- * who can change it on their Profile page. An existing account's password is
+ * who must choose a new one at first sign-in. An existing account's password is
  * never changed here. A coordinator account needs a club, and each club has
  * one coordinator account.
  */
@@ -832,6 +832,8 @@ export async function grantUserAccess(payload: {
           club_name: clubName || null,
           phone_number: null,
           is_active: true,
+          // A new account's password came from the Admin: its owner replaces it at first sign-in.
+          ...(created ? { must_change_password: true } : {}),
           ...buildAuditCreateFields(actor.uid),
         };
         tx.set(ref, profile);

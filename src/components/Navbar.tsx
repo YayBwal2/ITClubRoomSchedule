@@ -31,7 +31,7 @@ export default function Navbar() {
 
   // Sync role from authenticated Firestore profile and avatar from localStorage
   useEffect(() => {
-    if (pathname === "/login") return;
+    if (pathname === "/login" || pathname === "/new-password") return;
 
     let cancelled = false;
     const saved = localStorage.getItem("cfss_current_role") as UserRole;
@@ -41,6 +41,11 @@ export default function Navbar() {
       if (cancelled) return;
       if (savedAvatar) {
         setAvatarPreview(savedAvatar);
+      }
+      if (res.data?.must_change_password) {
+        // A temporary password from an Admin: choose a new one before anything else.
+        router.replace("/new-password");
+        return;
       }
       if (res.data) {
         setCurrentRole(res.data.role);
@@ -55,10 +60,10 @@ export default function Navbar() {
     return () => {
       cancelled = true;
     };
-  }, [pathname]);
+  }, [pathname, router]);
 
-  // Hide navbar on login page
-  if (pathname === "/login") {
+  // Hide navbar on the sign-in screens
+  if (pathname === "/login" || pathname === "/new-password") {
     return null;
   }
 

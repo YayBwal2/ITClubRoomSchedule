@@ -74,3 +74,16 @@ export async function isRateLimited(
     return false;
   }
 }
+
+/**
+ * The visitor's address, for limits on requests made before signing in. Nginx
+ * sets X-Real-IP to the address it saw; X-Forwarded-For may start with
+ * whatever the visitor sent, so only its last entry (added by our own proxy)
+ * is used.
+ */
+export function clientAddress(headers: { get(name: string): string | null }): string {
+  const real = headers.get("x-real-ip")?.trim();
+  if (real) return real;
+  const forwarded = headers.get("x-forwarded-for")?.split(",").pop()?.trim();
+  return forwarded || "unknown";
+}

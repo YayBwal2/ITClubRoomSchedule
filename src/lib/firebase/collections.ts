@@ -7,6 +7,7 @@ export const COLLECTIONS = {
   CLASS_SCHEDULES: "class_schedules",
   AUDIT_LOGS: "audit_logs",
   RATE_LIMITS: "rate_limits",
+  PASSWORD_RESETS: "password_resets",
 } as const;
 
 /**

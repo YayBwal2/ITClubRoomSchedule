@@ -27,7 +27,8 @@ const noUndef = (v, p="") => { if (v === undefined) throw new Error("undefined v
   if (v && typeof v === "object") for (const [k,x] of Object.entries(v)) noUndef(x, p+"."+k); };
 export const col = (name) => (store[name] ??= new Map());
 const snapOf = (ref) => { const d = col(ref.c).get(ref.id); return { id: ref.id, ref, exists: !!d, data: () => d && clone(d) }; };
-const makeRef = (c, id) => ({ c, id, get: async function () { return snapOf(this); } });
+const makeRef = (c, id) => ({ c, id, get: async function () { return snapOf(this); },
+  delete: async function () { col(this.c).delete(this.id); } });
 const makeQuery = (c, filters = [], order = null, max = Infinity) => ({
   doc: (id) => { if (id !== undefined && (!id || id.includes("/"))) throw new Error("bad doc path"); return makeRef(c, id ?? "auto" + ++auto); },
   where: (f, op, v) => { assert.equal(op, "=="); assert.notEqual(v, undefined); return makeQuery(c, [...filters, [f, v]], order, max); },
@@ -73,7 +74,8 @@ const STUBS = {
   "stub:admin": `export const getAuthenticatedActor = async () => globalThis.__actor;
 export const getFirebaseAdmin = () => ({ db: globalThis.__db, auth: globalThis.__auth });
 export const isFirebaseAdminConfigured = () => true;`,
-  "stub:headers": `export const cookies = async () => ({ get: (name) => globalThis.__cookies.has(name) ? { value: globalThis.__cookies.get(name) } : undefined });`,
+  "stub:headers": `export const cookies = async () => ({ get: (name) => globalThis.__cookies.has(name) ? { value: globalThis.__cookies.get(name) } : undefined });
+export const headers = async () => ({ get: (name) => globalThis.__headers?.[name.toLowerCase()] ?? null });`,
 };
 
 registerHooks({
