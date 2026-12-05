@@ -226,7 +226,7 @@ export default function RoomsManager() {
           </thead>
           <tbody className="divide-y divide-stone-200">
             {rooms.data?.map((room) => (
-              <tr key={room.id}>
+              <tr key={room.id} data-animate="row">
                 <td className={`${cell} font-semibold text-stone-900`}>{room.name}</td>
                 <td data-label="Location" className={cell}>
                   {room.campus}

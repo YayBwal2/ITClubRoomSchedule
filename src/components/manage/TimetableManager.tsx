@@ -603,7 +603,7 @@ export default function TimetableManager() {
             {visible?.map((item) => {
               const cancelled = item.status === "cancelled";
               return (
-                <tr key={item.id} className={cancelled ? "text-stone-400" : ""}>
+                <tr key={item.id} data-animate="row" className={cancelled ? "text-stone-400" : ""}>
                   <td className={cell}>
                     <div className="font-semibold">{item.course_title}</div>
                     {item.course_code} • {item.batch} • {item.lecturer_name}

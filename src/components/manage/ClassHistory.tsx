@@ -78,7 +78,7 @@ export default function ClassHistory({
   };
 
   return (
-    <section className={`${cardClass} space-y-4 p-5`}>
+    <section data-animate="rise" className={`${cardClass} space-y-4 p-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-stone-950">Timetable history</h2>
@@ -112,7 +112,7 @@ export default function ClassHistory({
 
       <ul className="divide-y divide-stone-200 rounded-2xl border border-line">
         {history.data?.map((entry) => (
-          <li key={entry.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
+          <li key={entry.id} data-animate="row" className="flex flex-wrap items-start justify-between gap-3 p-4">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className={badge(TONE[entry.what] ?? "stone")}>{entry.what}</span>

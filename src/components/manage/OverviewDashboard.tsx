@@ -72,7 +72,7 @@ export default function OverviewDashboard() {
         <ul className="flex flex-wrap gap-2 pb-1">
           {(Object.keys(SOURCE_LABELS) as TimetableSession["source"][]).map(
             (source) => (
-              <li key={source} className={`rounded-2xl px-4 py-2 ${TONES[SOURCE_TONES[source]]}`}>
+              <li key={source} data-animate="rise" className={`rounded-2xl px-4 py-2 ${TONES[SOURCE_TONES[source]]}`}>
                 <span className="mr-2 text-xl font-semibold tabular-nums">
                   {sessions ? sessions.filter((x) => x.source === source).length : "–"}
                 </span>
@@ -96,7 +96,7 @@ export default function OverviewDashboard() {
           </thead>
           <tbody className="divide-y divide-stone-200">
             {sessions?.map((s) => (
-              <tr key={`${s.source}-${s.id}`}>
+              <tr key={`${s.source}-${s.id}`} data-animate="row">
                 <td data-label="Time" className={cell}>
                   {formatTimeRange(s.start_time, s.end_time)}
                 </td>
@@ -128,7 +128,7 @@ export default function OverviewDashboard() {
         <h2 className="px-4 pt-3 pb-2 text-base font-bold text-stone-950">Waiting for review</h2>
         <ul className="divide-y divide-stone-200 text-sm">
           {pending?.map((p) => (
-            <li key={p.id} className="px-4 py-3">
+            <li key={p.id} data-animate="row" className="px-4 py-3">
               <span className="font-semibold text-stone-900">{p.title}</span> · {p.club_name}
               <div className="text-stone-500">
                 {formatDate(p.activity_date)}, {formatTimeRange(p.start_time, p.end_time)} · {p.room_name}, {p.campus} ·{" "}

@@ -55,7 +55,7 @@ export default function LoginPage() {
                 style={{ backgroundImage: "url('/login-bg.webp')" }}
             />
 
-            <div className="my-auto w-full max-w-sm rounded-3xl border border-line bg-white px-6 py-8 sm:px-8">
+            <div data-animate="rise" className="my-auto w-full max-w-sm rounded-3xl border border-line bg-white px-6 py-8 sm:px-8">
                 <Image
                     src="/s1st-portrait.png"
                     alt="Strategy First International College"

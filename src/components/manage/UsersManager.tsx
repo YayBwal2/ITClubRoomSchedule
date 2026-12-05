@@ -202,7 +202,7 @@ export default function UsersManager() {
               const active = profile.is_active !== false;
               const self = profile.id === user?.id;
               return (
-                <tr key={profile.id}>
+                <tr key={profile.id} data-animate="row">
                   <td className={cell}>
                     <div className="font-semibold text-stone-900">
                       {profile.full_name}

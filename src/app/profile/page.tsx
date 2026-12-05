@@ -141,14 +141,14 @@ export default function ProfilePage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6 pb-10">
-      <header>
+      <header data-animate="rise">
         <h1 className="text-2xl font-bold text-stone-950">Your profile</h1>
         <p className="mt-1 text-sm text-stone-600">
           Ask an Admin if any of these details are wrong.
         </p>
       </header>
 
-      <section className={`${cardClass} p-6`}>
+      <section data-animate="rise" className={`${cardClass} p-6`}>
         {!profile ? (
           loadError ? (
             <p role="alert" className="text-sm text-rose-800">
@@ -208,7 +208,7 @@ export default function ProfilePage() {
         )}
       </section>
 
-      <section className={`${cardClass} p-6`}>
+      <section data-animate="rise" className={`${cardClass} p-6`}>
         <h2 className="text-lg font-bold text-stone-950">Change password</h2>
         {message && (
           <p

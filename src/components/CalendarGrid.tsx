@@ -374,7 +374,7 @@ export default function CalendarGrid() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div data-animate="rise" className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold text-stone-950">
             {canBook ? "Which room is free?" : "Room schedule"}
@@ -436,6 +436,7 @@ export default function CalendarGrid() {
             return (
               <button
                 key={date}
+                data-animate="row"
                 type="button"
                 aria-pressed={isSelected}
                 aria-label={formatDay(date, { weekday: "long", day: "numeric", month: "long" })}
@@ -545,7 +546,7 @@ export default function CalendarGrid() {
 
               <ul className="mt-2 space-y-2">
                 {layout.map(({ room, segments }) => (
-                  <li key={room.id} className="flex items-stretch">
+                  <li key={room.id} data-animate="row" className="flex items-stretch">
                     <div className="w-32 shrink-0 self-center pr-2">
                       <span className="block text-sm font-semibold text-stone-950 break-words">{room.name}</span>
                       <span className="block text-xs text-stone-600">{room.capacity} seats</span>
@@ -568,6 +569,7 @@ export default function CalendarGrid() {
                       {segments.map((segment) => (
                         <div
                           key={`${segment.start}-${segment.end}`}
+                          data-animate="grow"
                           className="absolute inset-y-1 px-0.5"
                           style={{
                             left: `${percentAcross(dayRange, segment.start)}%`,
@@ -594,7 +596,7 @@ export default function CalendarGrid() {
           {/* Phones: one card for each room, read from top to bottom */}
           <ul className="md:hidden space-y-3">
             {layout.map(({ room, segments }) => (
-              <li key={room.id} className="rounded-3xl border border-line bg-white p-3">
+              <li key={room.id} data-animate="row" className="rounded-3xl border border-line bg-white p-3">
                 <h2 className="flex items-baseline justify-between gap-2 px-1 pb-2">
                   <span className="text-base font-semibold text-stone-950">{room.name}</span>
                   <span className="text-xs text-stone-600">{room.capacity} seats</span>

@@ -213,7 +213,7 @@ export default function AdminTable() {
         </div>
       )}
 
-      <header>
+      <header data-animate="rise">
         <h1 className="text-2xl font-bold text-stone-950">Club room requests</h1>
         <p className="mt-1 text-sm text-stone-600">
           Approve a request, or reject it with a reason.
@@ -310,7 +310,7 @@ export default function AdminTable() {
                 </tr>
               ) : (
                 filteredProposals.map((item) => (
-                  <tr key={item.id} className="hover:bg-stone-50/70 transition-colors">
+                  <tr key={item.id} data-animate="row" className="hover:bg-stone-50/70 transition-colors">
                     {/* Event & Club */}
                     <td className="py-4 px-4">
                       <div className="font-semibold text-stone-900 text-sm">{item.title}</div>

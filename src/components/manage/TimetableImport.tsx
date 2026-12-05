@@ -304,7 +304,7 @@ export default function TimetableImport({
   const failedCount = Object.values(outcomes).filter((o) => !o.ok).length;
 
   return (
-    <section className={`${cardClass} space-y-5 p-5`}>
+    <section data-animate="rise" className={`${cardClass} space-y-5 p-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-stone-950">Import from the room spreadsheet</h2>
