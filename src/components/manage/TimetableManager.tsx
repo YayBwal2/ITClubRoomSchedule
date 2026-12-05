@@ -36,6 +36,7 @@ import {
 import { badge } from "@/lib/ui";
 import TimetableImport from "@/components/manage/TimetableImport";
 import ClassHistory from "@/components/manage/ClassHistory";
+import { notifyScheduleUpdated } from "@/lib/schedule-sync";
 import { pillTab } from "@/lib/ui";
 
 const DAYS: DayOfWeek[] = [
@@ -110,7 +111,12 @@ export default function TimetableManager() {
   const classes = useServerData(getClassScheduleDirectory);
   const rooms = useServerData(getRoomDirectory);
   const { isAdmin, canEditTimetable: canEdit } = useCurrentUser();
-  const { busy, notice, run } = useAction(classes.reload);
+  // Bumped after every change on this page, so an open History panel shows it.
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const { busy, notice, run } = useAction(() => {
+    classes.reload();
+    setHistoryVersion((v) => v + 1);
+  });
   const [form, setForm] = useState(EMPTY_FORM);
   // null: form closed. "new": creating. Otherwise the class being edited.
   const [editing, setEditing] = useState<ClassSchedule | "new" | null>(null);
@@ -132,23 +138,41 @@ export default function TimetableManager() {
     ...new Set(classes.data?.map((c) => c.lecturer_name.trim()) ?? []),
   ].sort();
   const realLecturers = lecturers.filter((name) => lecturerKey(name));
+  // Active classes still running (not finished or past) with no lecturer.
   const missingLecturer = (c: ClassSchedule) =>
-    c.status !== "cancelled" && !lecturerKey(c.lecturer_name);
-  const tbaCount = classes.data?.filter(missingLecturer).length ?? 0;
+    c.status !== "cancelled" &&
+    !lecturerKey(c.lecturer_name) &&
+    !(today && (c.date || c.end_date || today) < today);
+  const tbaCount =
+    classes.data?.filter((c) => (!campus || c.campus === campus) && missingLecturer(c)).length ?? 0;
+  // The outcome of saving a lecturer, shown on that row.
+  const [lecturerNote, setLecturerNote] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  const [savingLecturer, setSavingLecturer] = useState<string | null>(null);
 
   const saveLecturer = async (item: ClassSchedule) => {
     const name = (lecturerDraft[item.id] ?? "").trim();
     if (!name) return;
-    const saved = await run(
-      () => updateClassSchedule(item.id, { lecturer_name: name }),
-      () => `${name} now teaches ${item.course_title}.`
-    );
-    if (saved) {
+    setSavingLecturer(item.id);
+    setLecturerNote(null);
+    try {
+      const res = await updateClassSchedule(item.id, { lecturer_name: name });
+      if (!res.success) {
+        setLecturerNote({ id: item.id, ok: false, text: res.error || "The lecturer could not be saved." });
+        return;
+      }
+      setLecturerNote({ id: item.id, ok: true, text: `${name} now teaches ${item.course_title}.` });
       setLecturerDraft((all) => {
         const rest = { ...all };
         delete rest[item.id];
         return rest;
       });
+      notifyScheduleUpdated();
+      classes.reload();
+      setHistoryVersion((v) => v + 1);
+    } catch {
+      setLecturerNote({ id: item.id, ok: false, text: "Could not reach the server. Check your connection." });
+    } finally {
+      setSavingLecturer(null);
     }
   };
 
@@ -348,9 +372,18 @@ export default function TimetableManager() {
       </div>
 
       {canEdit && showHistory && (
-        <ClassHistory onClose={() => setShowHistory(false)} onChanged={classes.reload} />
+        <ClassHistory
+          key={historyVersion}
+          onClose={() => setShowHistory(false)}
+          onChanged={classes.reload}
+        />
       )}
 
+      {needsLecturer && lecturerNote?.ok && (
+        <p role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+          {lecturerNote.text}
+        </p>
+      )}
       {needsLecturer && (
         <p className="text-sm text-stone-700">
           These classes have no lecturer (TBA), so the app cannot check that a lecturer is in only one
@@ -368,7 +401,10 @@ export default function TimetableManager() {
           rooms={rooms.data ?? []}
           canAddRooms={isAdmin}
           onClose={() => setImporting(false)}
-          onSaved={classes.reload}
+          onSaved={() => {
+            classes.reload();
+            setHistoryVersion((v) => v + 1);
+          }}
           onRoomAdded={rooms.reload}
         />
       )}
@@ -590,12 +626,17 @@ export default function TimetableManager() {
                         />
                         <button
                           type="button"
-                          disabled={busy || !(lecturerDraft[item.id] ?? "").trim()}
+                          disabled={savingLecturer !== null || !(lecturerDraft[item.id] ?? "").trim()}
                           onClick={() => saveLecturer(item)}
                           className={primaryButton}
                         >
-                          Save
+                          {savingLecturer === item.id ? "Saving..." : "Save"}
                         </button>
+                        {lecturerNote?.id === item.id && !lecturerNote.ok && (
+                          <p role="alert" className="w-full text-sm text-rose-700">
+                            {lecturerNote.text}
+                          </p>
+                        )}
                       </div>
                     )}
                   </td>

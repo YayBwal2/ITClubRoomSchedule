@@ -69,7 +69,8 @@ interface Plan {
 function undoPlan(
   log: Log,
   current: ClassSchedule | undefined,
-  today: string
+  today: string,
+  isAdmin: boolean
 ): { plan: Plan } | { note: string } {
   if (log.undone_at) return { note: "Already undone." };
   const details = (log.details ?? {}) as Record<string, unknown>;
@@ -77,16 +78,31 @@ function undoPlan(
   if (log.action === "delete") {
     if (current) return { note: "A class with this record already exists." };
     if (!details.room_id || !details.course_title) return { note: "No saved copy to bring back." };
+    if (!isAdmin) return { note: "Only an Admin can bring back a deleted class." };
     return { plan: { kind: "recreate" } };
   }
   if (!current) return { note: "This class has since been deleted." };
+  if (log.action === "create" && details.restored_from_history) {
+    return {
+      note:
+        current.status === "cancelled"
+          ? "Brought back as cancelled. Use Reactivate in the list to use it again."
+          : "Brought back from History.",
+    };
+  }
+  // Undoing a cancel only reactivates the class, so later edits made while it
+  // was cancelled are kept; the room and lecturer checks still run.
+  if (log.action === "cancel") {
+    return current.status === "cancelled"
+      ? { plan: { kind: "reactivate" } }
+      : { note: "This class is active again already." };
+  }
   if (!log.after_updated_at) return { note: "Made before History kept earlier versions." };
   if (current.updated_at !== log.after_updated_at) {
     return { note: "Changed again since. Undo the later change first." };
   }
 
   if (log.action === "create") return { plan: { kind: "cancel" } };
-  if (log.action === "cancel") return { plan: { kind: "reactivate" } };
   if (log.action === "update") {
     if (typeof details.skipped_date === "string") {
       return { plan: { kind: "restoreDate", date: details.skipped_date } };
@@ -122,6 +138,7 @@ export async function getClassHistory(): Promise<{
     );
     if (!auth.ok) return { data: null, error: auth.error };
     const { db } = auth;
+    const isAdmin = auth.actor.role === "admin";
 
     const [logs, classSnap, profileSnap, roomSnap] = await Promise.all([
       loadLogs(db),
@@ -154,7 +171,7 @@ export async function getClassHistory(): Promise<{
       const changes: string[] = [];
       let what = "Changed";
 
-      if (log.action === "create") what = "Added";
+      if (log.action === "create") what = details.restored_from_history ? "Brought back" : "Added";
       else if (log.action === "cancel") what = "Cancelled";
       else if (log.action === "delete") what = "Deleted";
       else if (typeof details.skipped_date === "string") {
@@ -164,8 +181,9 @@ export async function getClassHistory(): Promise<{
         what = "Brought a date back";
         changes.push(`Class on ${formatDate(details.restored_date)} again`);
       } else {
-        what = "Edited";
         const edits = (details.changes ?? {}) as Record<string, unknown>;
+        const onlyStatus = Object.keys(edits).every((key) => key === "status");
+        what = onlyStatus && edits.status === "active" ? "Reactivated" : onlyStatus ? "Cancelled" : "Edited";
         const before = (log.before ?? {}) as Record<string, unknown>;
         for (const key of RESTORABLE) {
           if (!(key in edits)) continue;
@@ -176,7 +194,7 @@ export async function getClassHistory(): Promise<{
         }
       }
 
-      const result = undoPlan(log, current, today);
+      const result = undoPlan(log, current, today, isAdmin);
       return {
         id: log.id,
         when: log.created_at,
@@ -229,7 +247,7 @@ export async function undoClassChange(
     const classRef = db.collection(COLLECTIONS.CLASS_SCHEDULES).doc(log.document_id);
     const classSnap = await classRef.get();
     const current = classSnap.exists ? (classSnap.data() as ClassSchedule) : undefined;
-    const result = undoPlan(log, current, getTodayYangonDate());
+    const result = undoPlan(log, current, getTodayYangonDate(), actor.role === "admin");
     if (!("plan" in result)) return { success: false, error: result.note };
     const { plan } = result;
 

@@ -116,3 +116,51 @@ test("changes saved before History kept versions are listed but not undoable", a
   assert.equal(entry.canUndo, false);
   assert.match(entry.undoNote, /before History kept earlier versions/);
 });
+
+test("a class brought back from a delete explains itself instead of offering a broken undo", async () => {
+  const id = await add();
+  ok(await A.cancelClassSchedule(id));
+  await tick();
+  ok(await A.deleteClassSchedule(id));
+  await tick();
+  ok(await H.undoClassChange((await latest()).id));
+  await tick();
+  const back = await latest();
+  assert.equal(back.what, "Brought back");
+  assert.equal(back.canUndo, false);
+  assert.match(back.undoNote, /Reactivate/);
+  // Its earlier cancel can still be undone: that reactivates it.
+  const cancel = (await history()).find((e) => e.what === "Cancelled");
+  assert.equal(cancel.canUndo, true);
+  ok(await H.undoClassChange(cancel.id));
+  assert.equal(get("class_schedules", id).status, "active");
+});
+
+test("undoing a cancel keeps edits made while the class was cancelled", async () => {
+  const id = await add();
+  ok(await A.cancelClassSchedule(id));
+  await tick();
+  const cancel = await latest();
+  ok(await S.updateClassSchedule(id, { lecturer_name: "Daw Mya" }));
+  await tick();
+  ok(await H.undoClassChange(cancel.id));
+  assert.equal(get("class_schedules", id).status, "active");
+  assert.equal(get("class_schedules", id).lecturer_name, "Daw Mya");
+  await tick();
+  assert.equal((await latest()).what, "Reactivated");
+});
+
+test("a class SSE is told that only an Admin can bring back a deleted class", async () => {
+  const id = await add();
+  ok(await A.cancelClassSchedule(id));
+  await tick();
+  ok(await A.deleteClassSchedule(id));
+  await tick();
+  as("sse");
+  globalThis.__actor.profile.sse_duties = ["class"];
+  const entry = await latest();
+  assert.equal(entry.what, "Deleted");
+  assert.equal(entry.canUndo, false);
+  assert.match(entry.undoNote, /Only an Admin/);
+  fails(await H.undoClassChange(entry.id), /Only an Admin/);
+});

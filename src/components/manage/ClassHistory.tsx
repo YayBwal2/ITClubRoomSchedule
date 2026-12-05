@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { HistoryEntry, getClassHistory, undoClassChange } from "@/actions/history";
 import { formatDate } from "@/lib/format";
+import { formatClock } from "@/lib/day-timeline";
 import { notifyScheduleUpdated } from "@/lib/schedule-sync";
 import { badge } from "@/lib/ui";
 import {
@@ -19,19 +20,25 @@ const TONE: Record<string, Parameters<typeof badge>[0]> = {
   Deleted: "rose",
   "Skipped a date": "butter",
   "Brought a date back": "lilac",
+  "Brought back": "mint",
+  Reactivated: "mint",
 };
 
+/** "6 Dec 2026, 12:53 AM", in Yangon time like the rest of the app */
 const when = (iso: string) => {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  const time = new Intl.DateTimeFormat("en-GB", {
-    hour: "numeric",
+  const [hour, minute] = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
     minute: "2-digit",
-    hour12: true,
+    hourCycle: "h23",
     timeZone: "Asia/Yangon",
-  }).format(date);
+  })
+    .format(date)
+    .split(":")
+    .map(Number);
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Yangon" }).format(date);
-  return `${formatDate(day)}, ${time}`;
+  return `${formatDate(day)}, ${formatClock(hour * 60 + minute)}`;
 };
 
 /** Recent timetable changes, with undo. Shown on the Timetable page. */
@@ -54,14 +61,15 @@ export default function ClassHistory({
       const res = await undoClassChange(entry.id);
       setMessage(
         res.success
-          ? { ok: true, text: `Undone: ${entry.what.toLowerCase()} for ${entry.classTitle}.` }
+          ? { ok: true, text: `${entry.classTitle}: “${entry.what}” was undone.` }
           : { ok: false, text: res.error || "That change could not be undone." }
       );
       if (res.success) {
         notifyScheduleUpdated();
         onChanged();
-        history.reload();
       }
+      // Either way, show the timetable as it is now.
+      history.reload();
     } catch {
       setMessage({ ok: false, text: "Could not reach the server. Check your connection." });
     } finally {
