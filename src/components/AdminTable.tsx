@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { reviewActivityProposal } from "@/actions/admin";
-import { getActivityProposals } from "@/actions/bookings";
+import { getActivityProposals, resendRequestEmail } from "@/actions/bookings";
 import { loadCurrentProfile } from "@/lib/profile-cache";
 import { canReviewRequests, homePath } from "@/lib/permissions";
 import { notifyScheduleUpdated } from "@/lib/schedule-sync";
@@ -30,6 +30,33 @@ export default function AdminTable() {
   const [filter, setFilter] = useState<"pending" | "approved" | "rejected" | "all">("pending");
   const [searchQuery, setSearchQuery] = useState("");
   const [inspectItem, setInspectItem] = useState<ActivityProposal | null>(null);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailNote, setEmailNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const resendEmail = async (item: ActivityProposal) => {
+    setEmailBusy(true);
+    setEmailNote(null);
+    try {
+      const res = await resendRequestEmail(item.id);
+      setEmailNote(
+        res.success
+          ? { ok: true, text: "The form was emailed to the events team." }
+          : { ok: false, text: res.error || "The email could not be sent." }
+      );
+      const status = (res.status ?? "failed") as ActivityProposal["email_status"];
+      const change = {
+        email_status: status,
+        email_error: res.success ? null : res.error,
+        ...(res.success ? { email_sent_at: new Date().toISOString() } : {}),
+      };
+      setInspectItem((current) => (current?.id === item.id ? { ...current, ...change } : current));
+      setProposals((all) => all.map((p) => (p.id === item.id ? { ...p, ...change } : p)));
+    } catch {
+      setEmailNote({ ok: false, text: "Could not reach the server. Check your connection." });
+    } finally {
+      setEmailBusy(false);
+    }
+  };
   const [rejectItem, setRejectItem] = useState<ActivityProposal | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -288,6 +315,9 @@ export default function AdminTable() {
                     <td className="py-4 px-4">
                       <div className="font-semibold text-stone-900 text-sm">{item.title}</div>
                       <div className="text-stone-600">{item.club_name}</div>
+                      {(item.email_status === "failed" || item.email_status === "not_set_up") && (
+                        <div className="text-xs text-rose-700">Form not emailed</div>
+                      )}
                     </td>
 
                     {/* Room & Campus */}
@@ -319,7 +349,7 @@ export default function AdminTable() {
                       <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2">
                         <button
                           type="button"
-                          onClick={() => setInspectItem(item)}
+                          onClick={() => { setInspectItem(item); setEmailNote(null); }}
                           className="px-2 py-2 text-stone-700 underline underline-offset-2 hover:text-stone-950 cursor-pointer"
                         >
                           Details
@@ -368,6 +398,39 @@ export default function AdminTable() {
               <span className="text-xs font-semibold text-[#DE0808]">{inspectItem.club_name}</span>
               <h2 className="text-lg font-semibold text-stone-900 mt-1">{inspectItem.title}</h2>
               <p className="text-xs text-stone-500 mt-1">{inspectItem.description}</p>
+            </div>
+
+            {/* Whether the Event Request Form reached the events team */}
+            <div className="mb-4 rounded-xl border border-line bg-stone-50 p-3 text-sm">
+              <p className="text-stone-800">
+                <span className="font-semibold">Event Request Form: </span>
+                {inspectItem.email_status === "sent"
+                  ? `emailed to the events team${inspectItem.email_sent_at ? ` on ${formatDate(inspectItem.email_sent_at.slice(0, 10))}` : ""}.`
+                  : inspectItem.email_status === "not_set_up"
+                    ? "not emailed, because email is not set up yet."
+                    : inspectItem.email_status === "failed"
+                      ? `not emailed. ${inspectItem.email_error ?? ""}`
+                      : "not emailed (sent before email was added)."}
+              </p>
+              {canReview && (
+                <button
+                  type="button"
+                  disabled={emailBusy}
+                  onClick={() => resendEmail(inspectItem)}
+                  className="mt-2 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100 cursor-pointer disabled:opacity-50"
+                >
+                  {emailBusy
+                    ? "Sending..."
+                    : inspectItem.email_status === "sent"
+                      ? "Send the form again"
+                      : "Send the form now"}
+                </button>
+              )}
+              {emailNote && (
+                <p role="status" className={`mt-2 text-xs ${emailNote.ok ? "text-emerald-800" : "text-rose-800"}`}>
+                  {emailNote.text}
+                </p>
+              )}
             </div>
 
             <div className="space-y-3 text-xs divide-y divide-stone-100">

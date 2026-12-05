@@ -280,6 +280,8 @@ function BookingFormModalContent({
     initialState.selectedEquipment
   );
   const [formData, setFormData] = useState(initialState.formData);
+  // A coordinator's own club (fixed), or null for Admins, who may name any club.
+  const [lockedClub, setLockedClub] = useState<string | null>(null);
 
   // Load live rooms and profile defaults asynchronously
   useEffect(() => {
@@ -287,6 +289,9 @@ function BookingFormModalContent({
 
     Promise.all([getRooms(), loadCurrentProfile()]).then(([roomsRes, profileRes]) => {
       if (cancelled) return;
+      // One account per club: a coordinator always requests for their own club.
+      const account = profileRes.data;
+      setLockedClub(account?.role === "coordinator" ? account.club_name?.trim() || "" : null);
       if (roomsRes.data) {
         setLiveRooms(roomsRes.data);
       } else {
@@ -710,12 +715,20 @@ function BookingFormModalContent({
                   type="text"
                   required
                   minLength={2}
-                  value={formData.club_name}
+                  value={lockedClub ?? formData.club_name}
+                  readOnly={lockedClub !== null}
                   onChange={(e) =>
                     setFormData({ ...formData, club_name: e.target.value })
                   }
-                  className="w-full px-4 py-3 rounded-xl border border-line bg-white text-sm focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none"
+                  className="w-full px-4 py-3 rounded-xl border border-line bg-white text-sm focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none read-only:bg-stone-100 read-only:text-stone-700"
                 />
+                {lockedClub !== null && (
+                  <p className="mt-1 text-xs text-stone-500">
+                    {lockedClub
+                      ? "Requests from this account are always for this club."
+                      : "Your account has no club yet. Ask an Admin to set it."}
+                  </p>
+                )}
               </div>
             </div>
 

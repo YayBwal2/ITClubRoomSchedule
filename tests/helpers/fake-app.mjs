@@ -96,7 +96,11 @@ export const load = (path, instance = "") =>
 export const clearStore = () => { store = {}; globalThis.__cookies.clear(); };
 export const get = (c, id) => col(c).get(id);
 export const as = (role, uid = "u-" + role) =>
-  (globalThis.__actor = role && { uid, email: "x", role, profile: { full_name: "Tester" } });
+  (globalThis.__actor = role && {
+    uid, email: "x", role,
+    // Every coordinator account belongs to one club.
+    profile: { full_name: "Tester", ...(role === "coordinator" ? { club_name: "Test Club" } : {}) },
+  });
 export const ok = (res) => assert.equal(res.error, null);
 export const fails = (res, re) => {
   assert.equal(res.success ?? res.data !== null, false, "expected failure");

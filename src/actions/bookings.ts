@@ -10,12 +10,16 @@ import {
   hasTimeOverlap,
   isCalendarDate,
   parseTimeToMinutes,
+  isDocumentId,
 } from "@/lib/firebase/collections";
 import {
   errorMessage,
   mapProposalToBooking,
   requireActor,
+  requireReviewer,
 } from "@/lib/firebase/action-helpers";
+import { after } from "next/server";
+import { emailRequestForm } from "@/lib/request-email";
 import {
   assertNoRoomOverlap,
   hasRequiredRole,
@@ -212,6 +216,50 @@ function validateProposalInput(
       requested_equipment: equipment.length > 0 ? equipment : undefined,
     },
   };
+}
+
+/** Work to finish after the reply is sent; run straight away outside a request (tests, scripts). */
+function runAfterResponse(task: () => Promise<unknown>) {
+  try {
+    after(task);
+  } catch {
+    void task().catch(() => undefined);
+  }
+}
+
+/**
+ * Send a request's Event Request Form to the events team again, for example
+ * after email was set up or a send failed. Admins and club SSEs.
+ */
+export async function resendRequestEmail(
+  proposalId: string
+): Promise<{ success: boolean; error: string | null; status?: string }> {
+  try {
+    const auth = await requireReviewer(
+      "Forbidden: Only an Admin or the club SSE can send the form again."
+    );
+    if (!auth.ok) return { success: false, error: auth.error };
+    if (!isDocumentId(proposalId)) return { success: false, error: "Invalid request ID." };
+    const outcome = await emailRequestForm(auth.db, proposalId);
+    return outcome.status === "sent"
+      ? { success: true, error: null, status: outcome.status }
+      : { success: false, error: outcome.error, status: outcome.status };
+  } catch (err) {
+    return { success: false, error: errorMessage(err, "Failed to send the form") };
+  }
+}
+
+const NO_CLUB =
+  "Your account has no club yet. Ask an Admin to set it on the Users page.";
+
+/**
+ * The club a coordinator requests for: always their account's own club, never
+ * typed (one account per club). "" for Admins, who may name any club; null
+ * when a coordinator has no club yet.
+ */
+function ownClub(actor: { role: string; profile: { club_name?: string | null } }): string | null {
+  if (actor.role !== "coordinator") return "";
+  return actor.profile.club_name?.trim() || null;
 }
 
 function assertRoomCapacity(room: Room, expectedAttendees: number): void {
@@ -531,7 +579,12 @@ export async function createActivityProposal(
     }
 
     const { actor, db } = auth;
-    const validated = validateProposalInput(proposal, actor.profile.full_name);
+    const club = ownClub(actor);
+    if (club === null) return { success: false, error: NO_CLUB };
+    const validated = validateProposalInput(
+      club ? { ...proposal, club_name: club } : proposal,
+      actor.profile.full_name
+    );
     if (!validated.ok) return { success: false, error: validated.error };
 
     const fields = validated.data;
@@ -587,6 +640,10 @@ export async function createActivityProposal(
       return record;
     });
 
+    // Email the filled form to the events team once the reply has gone out,
+    // so the coordinator does not wait for Microsoft.
+    runAfterResponse(() => emailRequestForm(db, createdProposal.id));
+
     return { success: true, error: null, data: createdProposal };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Failed to submit proposal") };
@@ -615,7 +672,12 @@ export async function updateActivityProposal(
     }
 
     const { actor, db } = auth;
-    const validated = validateProposalInput(updates, actor.profile.full_name);
+    const club = ownClub(actor);
+    if (club === null) return { success: false, error: NO_CLUB };
+    const validated = validateProposalInput(
+      club ? { ...updates, club_name: club } : updates,
+      actor.profile.full_name
+    );
     if (!validated.ok) return { success: false, error: validated.error };
 
     const fields = validated.data;

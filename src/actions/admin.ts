@@ -1,5 +1,6 @@
 "use server";
 
+import { clubTakenMessage, findClubOwner } from "@/lib/firebase/club-accounts";
 import {
   COLLECTIONS,
   buildAuditCreateFields,
@@ -712,15 +713,19 @@ async function changeSkippedDate(
 // ---------------------------------------------------------------------------
 
 /**
- * Give an existing Firebase Authentication account a profile and role. The
- * account and its password are created in Firebase, never through this app.
+ * Give an account a profile and role. When no sign-in account uses the email,
+ * one is created with the temporary password the Admin hands to its owner,
+ * who can change it on their Profile page. An existing account's password is
+ * never changed here. A coordinator account needs a club, and each club has
+ * one coordinator account.
  */
 export async function grantUserAccess(payload: {
   email: string;
   full_name: string;
   role: UserRole;
   club_name?: string | null;
-}): Promise<{ success: boolean; error: string | null }> {
+  temporary_password?: string;
+}): Promise<{ success: boolean; error: string | null; created?: boolean }> {
   try {
     const auth = await requireActor(
       ADMIN_ROLES,
@@ -745,50 +750,101 @@ export async function grantUserAccess(payload: {
     if (!["coordinator", "sse", "admin"].includes(payload.role)) {
       return { success: false, error: "Please select a valid role." };
     }
-
-    let uid: string;
-    try {
-      uid = (await getFirebaseAdmin().auth.getUserByEmail(email)).uid;
-    } catch (err) {
-      if ((err as { code?: string }).code !== "auth/user-not-found") throw err;
+    const password =
+      typeof payload?.temporary_password === "string" ? payload.temporary_password : "";
+    if (password && (password.length < 8 || password.length > 128)) {
       return {
         success: false,
-        error:
-          "No sign-in account uses that email. Create it in Firebase Authentication first.",
+        error: "The temporary password must be 8 to 128 characters.",
       };
     }
 
     const { actor, db } = auth;
+    if (payload.role === "coordinator") {
+      if (!clubName) {
+        return { success: false, error: "A coordinator account needs its club's name." };
+      }
+      const owner = await findClubOwner(db, clubName);
+      if (owner) return { success: false, error: clubTakenMessage(clubName, owner) };
+    }
+
+    const firebaseAuth = getFirebaseAdmin().auth;
+    let uid: string;
+    let created = false;
+    try {
+      uid = (await firebaseAuth.getUserByEmail(email)).uid;
+      if (password) {
+        return {
+          success: false,
+          error:
+            "This email already has a sign-in account. Leave the temporary password empty to give it access; its password is not changed here.",
+        };
+      }
+    } catch (err) {
+      if ((err as { code?: string }).code !== "auth/user-not-found") throw err;
+      if (!password) {
+        return {
+          success: false,
+          error:
+            "No sign-in account uses that email yet. Enter a temporary password to create one.",
+        };
+      }
+      try {
+        uid = (
+          await firebaseAuth.createUser({ email, password, displayName: fullName })
+        ).uid;
+        created = true;
+      } catch (createErr) {
+        const code = (createErr as { code?: string }).code;
+        return {
+          success: false,
+          error:
+            code === "auth/invalid-password" || code === "auth/password-does-not-meet-requirements"
+              ? "Firebase did not accept that password. Try a longer one."
+              : code === "auth/email-already-exists"
+                ? "That email was just registered. Try again without a password."
+                : "The sign-in account could not be created.",
+        };
+      }
+    }
+
     const ref = db.collection(COLLECTIONS.PROFILES).doc(uid);
 
-    await db.runTransaction(async (tx) => {
-      if ((await tx.get(ref)).exists) {
-        throw new Error(
-          "This account already has a profile. Change its role or status instead."
-        );
-      }
-      const profile: Profile = {
-        id: uid,
-        email,
-        full_name: fullName,
-        role: payload.role,
-        club_name: clubName || null,
-        phone_number: null,
-        is_active: true,
-        ...buildAuditCreateFields(actor.uid),
-      };
-      tx.set(ref, profile);
-      writeAuditLogInTransaction(tx, db, {
-        collection: "profiles",
-        document_id: uid,
-        action: "create",
-        actor_id: actor.uid,
-        actor_role: actor.role,
-        details: { role: payload.role },
+    try {
+      await db.runTransaction(async (tx) => {
+        if ((await tx.get(ref)).exists) {
+          throw new Error(
+            "This account already has a profile. Change its role or status instead."
+          );
+        }
+        const profile: Profile = {
+          id: uid,
+          email,
+          full_name: fullName,
+          role: payload.role,
+          club_name: clubName || null,
+          phone_number: null,
+          is_active: true,
+          ...buildAuditCreateFields(actor.uid),
+        };
+        tx.set(ref, profile);
+        writeAuditLogInTransaction(tx, db, {
+          collection: "profiles",
+          document_id: uid,
+          action: "create",
+          actor_id: actor.uid,
+          actor_role: actor.role,
+          details: { role: payload.role },
+        });
       });
-    });
 
-    return { success: true, error: null };
+    } catch (err) {
+      // Do not leave behind a sign-in account with no profile.
+      if (created) await firebaseAuth.deleteUser(uid).catch(() => undefined);
+      throw err;
+    }
+
+    return { success: true, error: null, created };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Failed to grant access") };
   }

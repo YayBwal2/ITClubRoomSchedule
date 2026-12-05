@@ -7,6 +7,7 @@ import {
 } from "@/lib/firebase/collections";
 import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import { writeAuditLogInTransaction } from "@/lib/firebase/overlap";
+import { clubTakenMessage, findClubOwner } from "@/lib/firebase/club-accounts";
 import { isRateLimited } from "@/lib/rate-limit";
 import { SSE_DUTIES } from "@/lib/permissions";
 import { Profile, SseDuty, UserRole } from "@/types/database";
@@ -59,9 +60,9 @@ export async function getProfiles(): Promise<{
   }
 }
 
+/** A user's own name and phone. The club is set by an Admin (one account per club). */
 export async function updateOwnProfile(payload: {
   full_name: string;
-  club_name?: string | null;
   phone_number?: string | null;
 }): Promise<{ success: boolean; error: string | null; data?: Profile }> {
   try {
@@ -75,13 +76,9 @@ export async function updateOwnProfile(payload: {
     }
 
     const fullName = optionalText(payload?.full_name, 120);
-    const clubName = optionalText(payload?.club_name, 120);
     const phoneNumber = optionalText(payload?.phone_number, 40);
     if (!fullName) {
       return { success: false, error: "Full name must be 1 to 120 characters." };
-    }
-    if (clubName === undefined) {
-      return { success: false, error: "Club name must be 120 characters or fewer." };
     }
     if (phoneNumber === undefined) {
       return { success: false, error: "Phone number must be 40 characters or fewer." };
@@ -94,7 +91,6 @@ export async function updateOwnProfile(payload: {
       const snap = await tx.get(docRef);
       const commonFields = {
         full_name: fullName,
-        club_name: clubName,
         phone_number: phoneNumber,
       };
 
@@ -153,6 +149,12 @@ export async function adminUpdateUserRole(
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(targetRef);
       if (!snap.exists) throw new Error("Target profile not found.");
+      if (role === "coordinator" && snap.data()?.role !== "coordinator") {
+        const club = String(snap.data()?.club_name ?? "").trim();
+        if (!club) throw new Error("Give the account its club first, then make it a coordinator.");
+        const owner = await findClubOwner(db, club, targetUserId);
+        if (owner) throw new Error(clubTakenMessage(club, owner));
+      }
 
       tx.update(targetRef, {
         role,
@@ -177,6 +179,46 @@ export async function adminUpdateUserRole(
     return { success: true, error: null };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Failed to update user role") };
+  }
+}
+
+/** Set the club an account belongs to. A coordinator must have one, and only one account per club. */
+export async function adminSetClubName(
+  targetUserId: string,
+  clubName: string
+): Promise<{ success: boolean; error: string | null }> {
+  try {
+    const auth = await requireActor(["admin"], "Forbidden: Only Admins can change clubs.");
+    if (!auth.ok) return { success: false, error: auth.error };
+    const { actor, db } = auth;
+    if (!isDocumentId(targetUserId)) return { success: false, error: "Invalid user ID." };
+    const club = optionalText(clubName, 120);
+    if (club === undefined) {
+      return { success: false, error: "Club name must be 120 characters or fewer." };
+    }
+    const targetRef = db.collection(COLLECTIONS.PROFILES).doc(targetUserId);
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(targetRef);
+      if (!snap.exists) throw new Error("Target profile not found.");
+      if (snap.data()?.role === "coordinator") {
+        if (!club) throw new Error("A coordinator account needs its club's name.");
+        const owner = await findClubOwner(db, club, targetUserId);
+        if (owner) throw new Error(clubTakenMessage(club, owner));
+      }
+      tx.update(targetRef, { club_name: club, ...buildAuditUpdateFields(actor.uid) });
+      writeAuditLogInTransaction(tx, db, {
+        collection: "profiles",
+        document_id: targetUserId,
+        action: "update",
+        actor_id: actor.uid,
+        actor_role: actor.role,
+        details: { club_name: club },
+      });
+    });
+    return { success: true, error: null };
+  } catch (err) {
+    return { success: false, error: errorMessage(err, "Failed to change the club") };
   }
 }
 

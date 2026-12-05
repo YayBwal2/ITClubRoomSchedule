@@ -17,6 +17,10 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // The blank Event Request Form is read from disk when a request is emailed.
+  outputFileTracingIncludes: {
+    "/*": ["./assets/event-request-form.docx"],
+  },
   experimental: {
     // Load only the icons that are used, not the whole library.
     optimizePackageImports: ["@phosphor-icons/react"],

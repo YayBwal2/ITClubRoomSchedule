@@ -163,10 +163,13 @@ test("a past one-off class does not block a weekly class", async () => {
 test("profile input is validated", async () => {
   col("profiles").set("me", { role: "coordinator" });
   as("coordinator", "me");
-  for (const bad of [{ full_name: "a".repeat(121) }, { full_name: " " }, { full_name: "A", club_name: { x: 1 } }, { full_name: "A", phone_number: 5 }])
+  col("profiles").set("me", { role: "coordinator", club_name: "Chess Club" });
+  for (const bad of [{ full_name: "a".repeat(121) }, { full_name: " " }, { full_name: "A", phone_number: 5 }])
     fails(await P.updateOwnProfile(bad), /characters/);
-  ok(await P.updateOwnProfile({ full_name: " A " }));
+  // The club is set by an Admin: one sent here is ignored.
+  ok(await P.updateOwnProfile({ full_name: " A ", club_name: "Other Club" }));
   assert.equal(get("profiles", "me").full_name, "A");
+  assert.equal(get("profiles", "me").club_name, "Chess Club");
 });
 
 test("admins cannot remove their own access or set unknown roles", async () => {

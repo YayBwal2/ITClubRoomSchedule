@@ -63,6 +63,8 @@ test("only an Admin sets duties, and only on an SSE", async () => {
   fails(await P.adminSetSseDuties("c9", ["club"]), /Only SSE accounts/);
   ok(await P.adminSetSseDuties("s1", ["class", "club", "club"]));
   assert.deepEqual(get("profiles", "s1").sse_duties, ["club", "class"]);
+  fails(await P.adminUpdateUserRole("s1", "coordinator"), /club first/);
+  ok(await P.adminSetClubName("s1", "Drama Club"));
   ok(await P.adminUpdateUserRole("s1", "coordinator"));
   assert.deepEqual(get("profiles", "s1").sse_duties, []);
 });

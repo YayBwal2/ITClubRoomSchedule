@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { grantUserAccess } from "@/actions/admin";
 import {
+  adminSetClubName,
   adminSetSseDuties,
   adminUpdateUserRole,
   getProfiles,
@@ -36,6 +37,7 @@ const EMPTY_FORM = {
   full_name: "",
   role: "coordinator" as UserRole,
   club_name: "",
+  temporary_password: "",
 };
 
 export default function UsersManager() {
@@ -43,14 +45,32 @@ export default function UsersManager() {
   const { user, isAdmin } = useCurrentUser();
   const { busy, notice, run } = useAction(profiles.reload);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [showPassword, setShowPassword] = useState(false);
+  // The account whose club is being changed, and the new name.
+  const [clubEdit, setClubEdit] = useState<{ id: string; value: string } | null>(null);
 
   const handleGrant = async (e: React.FormEvent) => {
     e.preventDefault();
     const saved = await run(
       () => grantUserAccess(form),
-      () => `${form.email} can now sign in.`
+      (res) =>
+        res.created
+          ? `Account created for ${form.email}. Give them the temporary password; they can change it on their Profile page.`
+          : `${form.email} can now sign in.`
     );
-    if (saved) setForm(EMPTY_FORM);
+    if (saved) {
+      setForm(EMPTY_FORM);
+      setShowPassword(false);
+    }
+  };
+
+  const saveClub = async (profile: Profile) => {
+    if (!clubEdit) return;
+    const saved = await run(
+      () => adminSetClubName(profile.id, clubEdit.value),
+      () => `${profile.full_name}'s club was saved.`
+    );
+    if (saved) setClubEdit(null);
   };
 
   const changeRole = (profile: Profile, role: UserRole) => {
@@ -87,10 +107,13 @@ export default function UsersManager() {
       {isAdmin && (
         <form onSubmit={handleGrant} className={`${cardClass} p-6 space-y-3`}>
           <h2 className="font-semibold text-stone-900">Add a user</h2>
-          <p className="text-xs text-stone-500">
-            First create the sign-in account in Firebase Authentication, then grant it access here.
+          <p className="text-sm text-stone-600">
+            For a new person, enter a temporary password: their sign-in account is created and you
+            give them the password. They can change it on their Profile page. If the email already
+            has a sign-in account, leave the password empty to give it access. Each club has one
+            coordinator account.
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <Field label="Account email">
               <input
                 required
@@ -122,18 +145,44 @@ export default function UsersManager() {
                 ))}
               </select>
             </Field>
-            <Field label="Club (optional)">
+            <Field label={form.role === "coordinator" ? "Club" : "Club (optional)"}>
               <input
+                required={form.role === "coordinator"}
                 maxLength={120}
                 className={inputClass}
                 value={form.club_name}
                 onChange={(e) => setForm({ ...form, club_name: e.target.value })}
               />
             </Field>
+            <Field label="Temporary password (new accounts)">
+              <input
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                className={inputClass}
+                value={form.temporary_password}
+                onChange={(e) => setForm({ ...form, temporary_password: e.target.value })}
+              />
+            </Field>
           </div>
-          <button type="submit" disabled={busy} className={primaryButton}>
-            {busy ? "Saving..." : "Grant access"}
-          </button>
+          <div className="flex flex-wrap items-center gap-4">
+            <button type="submit" disabled={busy} className={primaryButton}>
+              {busy
+                ? "Saving..."
+                : form.temporary_password
+                  ? "Create account"
+                  : "Give access"}
+            </button>
+            <label className="flex items-center gap-2 text-sm text-stone-700">
+              <input
+                type="checkbox"
+                checked={showPassword}
+                onChange={(e) => setShowPassword(e.target.checked)}
+              />
+              Show password
+            </label>
+          </div>
         </form>
       )}
 
@@ -161,7 +210,39 @@ export default function UsersManager() {
                     </div>
                     <div className="text-stone-500">{profile.email}</div>
                   </td>
-                  <td data-label="Club" className={cell}>{profile.club_name || "-"}</td>
+                  <td data-label="Club" className={cell}>
+                    {clubEdit?.id === profile.id ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          aria-label={`Club for ${profile.full_name}`}
+                          maxLength={120}
+                          className={`${inputClass} !w-44`}
+                          value={clubEdit.value}
+                          onChange={(e) => setClubEdit({ id: profile.id, value: e.target.value })}
+                        />
+                        <button type="button" disabled={busy} onClick={() => saveClub(profile)} className={primaryButton}>
+                          Save
+                        </button>
+                        <button type="button" onClick={() => setClubEdit(null)} className={secondaryButton}>
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{profile.club_name || "-"}</span>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setClubEdit({ id: profile.id, value: profile.club_name ?? "" })}
+                            className="text-sm text-stone-700 underline underline-offset-2 cursor-pointer"
+                          >
+                            Change
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td data-label="Role" className={cell}>
                     {isAdmin ? (
                       <select

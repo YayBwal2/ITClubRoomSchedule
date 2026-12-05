@@ -61,6 +61,9 @@ export interface Room extends AuditFields {
 }
 
 // Club Activity Proposal submitted by Club Coordinator (Firestore collection: `activity_proposals`)
+/** Whether a request's Event Request Form was emailed to the events team */
+export type RequestEmailStatus = "sent" | "failed" | "not_set_up";
+
 export interface ActivityProposal extends AuditFields {
   id: string;
   coordinator_id: string;
@@ -103,6 +106,9 @@ export interface ActivityProposal extends AuditFields {
   reviewed_at?: string | null;
   cancelled_at?: string | null;
   cancelled_by?: string | null;
+  email_status?: RequestEmailStatus;
+  email_error?: string | null;
+  email_sent_at?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -4,7 +4,7 @@
  * (sheet names, shared text, cells and merged ranges) and nothing else.
  * Sizes are capped so a damaged or hostile file cannot use up memory.
  */
-import { inflateRawSync } from "node:zlib";
+import { readZipEntries } from "@/lib/zip";
 
 export interface SheetCell {
   row: number;
@@ -24,54 +24,6 @@ export interface WorkbookSheet {
   name: string;
   cells: SheetCell[];
   merges: MergedRange[];
-}
-
-const MAX_PART_BYTES = 20 * 1024 * 1024;
-const MAX_ENTRIES = 2000;
-
-/** The files inside a zip, by name. Only the names asked for are unpacked. */
-function readZip(data: Buffer, wanted: (name: string) => boolean): Map<string, Buffer> {
-  // The central directory is found from the "end of central directory" record.
-  let end = -1;
-  for (let i = data.length - 22; i >= Math.max(0, data.length - 66_000); i -= 1) {
-    if (data.readUInt32LE(i) === 0x06054b50) {
-      end = i;
-      break;
-    }
-  }
-  if (end < 0) throw new Error("This file is not a valid .xlsx workbook.");
-
-  const count = data.readUInt16LE(end + 10);
-  if (count > MAX_ENTRIES) throw new Error("This workbook has too many parts.");
-  let offset = data.readUInt32LE(end + 16);
-  const files = new Map<string, Buffer>();
-
-  for (let n = 0; n < count; n += 1) {
-    if (offset + 46 > data.length || data.readUInt32LE(offset) !== 0x02014b50) {
-      throw new Error("This workbook is damaged.");
-    }
-    const method = data.readUInt16LE(offset + 10);
-    const compressedSize = data.readUInt32LE(offset + 20);
-    const size = data.readUInt32LE(offset + 24);
-    const nameLength = data.readUInt16LE(offset + 28);
-    const extraLength = data.readUInt16LE(offset + 30);
-    const commentLength = data.readUInt16LE(offset + 32);
-    const local = data.readUInt32LE(offset + 42);
-    const name = data.toString("utf8", offset + 46, offset + 46 + nameLength);
-    offset += 46 + nameLength + extraLength + commentLength;
-
-    if (!wanted(name)) continue;
-    if (size > MAX_PART_BYTES) throw new Error("This workbook is too large to read.");
-    if (local + 30 > data.length || data.readUInt32LE(local) !== 0x04034b50) {
-      throw new Error("This workbook is damaged.");
-    }
-    const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28);
-    const raw = data.subarray(start, start + compressedSize);
-    if (method === 0) files.set(name, Buffer.from(raw));
-    else if (method === 8) files.set(name, inflateRawSync(raw, { maxOutputLength: MAX_PART_BYTES }));
-    else throw new Error("This workbook uses a compression the app cannot read.");
-  }
-  return files;
 }
 
 function decodeXml(text: string): string {
@@ -104,13 +56,14 @@ function position(ref: string): { row: number; col: number } | null {
 }
 
 export function readWorkbook(data: Buffer): WorkbookSheet[] {
-  const files = readZip(
+  const files = readZipEntries(
     data,
     (name) =>
       name === "xl/workbook.xml" ||
       name === "xl/_rels/workbook.xml.rels" ||
       name === "xl/sharedStrings.xml" ||
-      /^xl\/worksheets\/[^/]+\.xml$/.test(name)
+      /^xl\/worksheets\/[^/]+\.xml$/.test(name),
+    "This file is not a valid .xlsx workbook."
   );
   const workbook = files.get("xl/workbook.xml")?.toString("utf8");
   const relations = files.get("xl/_rels/workbook.xml.rels")?.toString("utf8");
