@@ -9,6 +9,7 @@ import {
   parseTimeToMinutes,
 } from "@/lib/firebase/collections";
 import { formatClock } from "@/lib/day-timeline";
+import { shortClassName } from "@/lib/class-names";
 import {
   errorMessage,
   requireActor,
@@ -200,7 +201,7 @@ export async function getClassHistory(): Promise<{
         when: log.created_at,
         who: names.get(log.actor_id) || (log.actor_role === "system" ? "System" : "Someone"),
         what,
-        classTitle: known.course_title || "A class",
+        classTitle: known.course_title ? shortClassName(known.course_title) : "A class",
         classInfo: [
           [known.course_code, known.batch].filter(Boolean).join(" · "),
           known.date ? formatDate(known.date) : known.day_of_week,

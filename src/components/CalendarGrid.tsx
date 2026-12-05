@@ -17,6 +17,7 @@ import {
 } from "@/lib/firebase/collections";
 import { addDays, weekOf } from "@/lib/class-dates";
 import { TONES, Tone, pillTab } from "@/lib/ui";
+import { shortClassName } from "@/lib/class-names";
 import {
   Segment,
   dayWindow,
@@ -260,7 +261,7 @@ export default function CalendarGrid() {
         time: `${s.start_time} - ${s.end_time}`,
         startMinutes: getTimeWindow(s).start,
         endMinutes: getTimeWindow(s).end,
-        category: s.course_title,
+        category: shortClassName(s.course_title),
         room: s.room_name,
         campus: s.campus,
         type: s.course_code.startsWith("DCBM")

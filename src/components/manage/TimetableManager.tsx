@@ -38,6 +38,8 @@ import TimetableImport from "@/components/manage/TimetableImport";
 import ClassHistory from "@/components/manage/ClassHistory";
 import { notifyScheduleUpdated } from "@/lib/schedule-sync";
 import { pillTab } from "@/lib/ui";
+import { shortClassName } from "@/lib/class-names";
+import { formatDate } from "@/lib/format";
 
 const DAYS: DayOfWeek[] = [
   "Monday",
@@ -123,6 +125,9 @@ export default function TimetableManager() {
   const [campus, setCampus] = useState("");
   const [importing, setImporting] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [search, setSearch] = useState("");
+  // Finished and cancelled classes are hidden unless asked for.
+  const [show, setShow] = useState<"current" | "finished" | "cancelled" | "all">("current");
   // Show only active classes with no lecturer yet (TBA), to fill them in.
   const [needsLecturer, setNeedsLecturer] = useState(false);
   const [lecturerDraft, setLecturerDraft] = useState<Record<string, string>>({});
@@ -214,9 +219,41 @@ export default function TimetableManager() {
   };
 
   const campuses = [...new Set(classes.data?.map((c) => c.campus) ?? [])].sort();
-  const visible = classes.data?.filter(
-    (c) => (!campus || c.campus === campus) && (!needsLecturer || missingLecturer(c))
-  );
+  const stateOf = (c: ClassSchedule) =>
+    c.status === "cancelled"
+      ? "cancelled"
+      : today && (c.date || c.end_date || today) < today
+        ? "finished"
+        : today && c.start_date && c.start_date > today
+          ? "not started"
+          : "active";
+  const weekdayOf = (c: ClassSchedule) => (c.date && getDayOfWeekFromDate(c.date)) || c.day_of_week;
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visible = classes.data
+    ?.filter((c) => {
+      if (campus && c.campus !== campus) return false;
+      if (needsLecturer && !missingLecturer(c)) return false;
+      const state = stateOf(c);
+      if (!needsLecturer && show === "current" && (state === "cancelled" || state === "finished")) return false;
+      if (!needsLecturer && show === "finished" && state !== "finished") return false;
+      if (!needsLecturer && show === "cancelled" && state !== "cancelled") return false;
+      const haystack = [c.course_title, c.course_code, c.batch, c.lecturer_name, c.room_name, c.campus]
+        .join(" ")
+        .toLowerCase();
+      return words.every((word) => haystack.includes(word));
+    })
+    .sort(
+      (a, b) =>
+        DAYS.indexOf(weekdayOf(a)) - DAYS.indexOf(weekdayOf(b)) ||
+        parseTimeToMinutes(a.start_time) - parseTimeToMinutes(b.start_time) ||
+        a.room_name.localeCompare(b.room_name)
+    );
+  const groups = DAYS.map((day) => ({
+    day,
+    items: visible?.filter((c) => weekdayOf(c) === day) ?? [],
+  })).filter((group) => group.items.length > 0);
+  const smallButton =
+    "whitespace-nowrap rounded-full border border-stone-300 bg-white px-3 py-1 text-xs font-medium text-stone-800 hover:bg-stone-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
 
   const openForm = (target: ClassSchedule | "new") => {
     setEditing(target);
@@ -369,6 +406,27 @@ export default function TimetableManager() {
             <option key={name}>{name}</option>
           ))}
         </select>
+        {!needsLecturer && (
+          <select
+            aria-label="Which classes to show"
+            className={`${inputClass} !w-auto`}
+            value={show}
+            onChange={(e) => setShow(e.target.value as typeof show)}
+          >
+            <option value="current">Current classes</option>
+            <option value="finished">Finished</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="all">All classes</option>
+          </select>
+        )}
+        <input
+          type="search"
+          aria-label="Search classes"
+          placeholder="Search class, batch, lecturer or room"
+          className={`${inputClass} !w-72 max-w-full`}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </div>
 
       {canEdit && showHistory && (
@@ -599,14 +657,32 @@ export default function TimetableManager() {
               {canEdit && <th className={headCell}>Actions</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-stone-200">
-            {visible?.map((item) => {
+          {groups.map(({ day, items }) => (
+          <tbody key={day} className="divide-y divide-stone-200">
+            <tr className="bg-stone-50">
+              <th colSpan={canEdit ? 5 : 4} scope="colgroup" className="px-4 py-2 text-left text-sm font-semibold text-stone-950">
+                {day}
+                <span className="ml-2 font-normal text-stone-500">
+                  {items.length} {items.length === 1 ? "class" : "classes"}
+                </span>
+              </th>
+            </tr>
+            {items.map((item) => {
               const cancelled = item.status === "cancelled";
               return (
                 <tr key={item.id} data-animate="row" className={cancelled ? "text-stone-400" : ""}>
                   <td className={cell}>
-                    <div className="font-semibold">{item.course_title}</div>
-                    {item.course_code} • {item.batch} • {item.lecturer_name}
+                    <div className="font-semibold text-stone-950" title={item.course_title}>
+                      {shortClassName(item.course_title)}
+                    </div>
+                    <div className="text-sm text-stone-600">
+                      {item.course_code} · {item.batch} ·{" "}
+                      {lecturerKey(item.lecturer_name) ? (
+                        item.lecturer_name
+                      ) : (
+                        <span className="text-amber-700">Lecturer TBA</span>
+                      )}
+                    </div>
                     {canEdit && needsLecturer && missingLecturer(item) && (
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <input
@@ -641,15 +717,20 @@ export default function TimetableManager() {
                     )}
                   </td>
                   <td data-label="When" className={cell}>
-                    {item.date ? `${item.date} (${item.day_of_week})` : `Every ${item.day_of_week}`}
-                    <div>
+                    <div className="font-medium text-stone-950 whitespace-nowrap">
                       {formatTimeRange(item.start_time, item.end_time)}
                     </div>
-                    {(item.start_date || item.end_date) && (
-                      <div className="text-stone-500">
-                        {item.start_date ?? "Any date"} to {item.end_date ?? "no end"}
-                      </div>
-                    )}
+                    <div className="text-sm text-stone-600">
+                      {item.date
+                        ? `Only on ${formatDate(item.date)}`
+                        : item.start_date && item.end_date
+                          ? `${formatDate(item.start_date)} – ${formatDate(item.end_date)}`
+                          : item.start_date
+                            ? `From ${formatDate(item.start_date)}`
+                            : item.end_date
+                              ? `Until ${formatDate(item.end_date)}`
+                              : "Every week"}
+                    </div>
                     {item.replaces_class_ids?.length ? (
                       <div className="font-medium text-amber-700">
                         Replaces{" "}
@@ -666,7 +747,7 @@ export default function TimetableManager() {
                       ?.filter((date) => date >= today)
                       .map((date) => (
                         <div key={date} className="mt-1 flex items-center gap-2 text-amber-700">
-                          <span>Skips {date}</span>
+                          <span className="text-sm">No class on {formatDate(date)}</span>
                           {canEdit && !cancelled && (
                             <button
                               type="button"
@@ -678,33 +759,31 @@ export default function TimetableManager() {
                                   () => `${item.course_title} meets on ${date} again.`
                                 )
                               }
-                              className={secondaryButton}
+                              className={smallButton}
                             >
-                              Restore
+                              Bring back
                             </button>
                           )}
                         </div>
                       ))}
                   </td>
                   <td data-label="Room" className={cell}>
-                    {item.room_name}
-                    <div>{item.campus}</div>
+                    <div className="text-stone-950">{item.room_name}</div>
+                    <div className="text-sm text-stone-600">{item.campus}</div>
                   </td>
                   <td data-label="Status" className={cell}>
-                    <span className={badge(cancelled ? "rose" : "mint")}>
-                      {cancelled
-                      ? "Cancelled"
-                      : today && (item.date || item.end_date || today) < today
-                        ? "Finished"
-                        : today && item.start_date && item.start_date > today
-                          ? "Not started"
-                          : "Active"}
+                    <span
+                      className={`${badge(
+                        cancelled ? "rose" : stateOf(item) === "active" ? "mint" : "stone"
+                      )} capitalize`}
+                    >
+                      {stateOf(item)}
                     </span>
                   </td>
                   {canEdit && (
                     <td className={cell}>
-                      <div className="flex flex-wrap gap-2">
-                        <button type="button" disabled={busy} onClick={() => openForm(item)} className={secondaryButton}>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button type="button" disabled={busy} onClick={() => openForm(item)} className={smallButton}>
                           Edit
                         </button>
                         {cancelled ? (
@@ -718,12 +797,12 @@ export default function TimetableManager() {
                                   () => `${item.course_title} was reactivated.`
                                 )
                               }
-                              className={secondaryButton}
+                              className={smallButton}
                             >
                               Reactivate
                             </button>
                             {isAdmin && (
-                              <button type="button" disabled={busy} onClick={() => handleDelete(item)} className={secondaryButton}>
+                              <button type="button" disabled={busy} onClick={() => handleDelete(item)} className={smallButton}>
                                 Delete
                               </button>
                             )}
@@ -737,13 +816,13 @@ export default function TimetableManager() {
                                 onClick={() =>
                                   setSkipping({ id: item.id, date: nextMeeting(item, today) })
                                 }
-                                className={secondaryButton}
+                                className={smallButton}
                               >
-                                Skip a date
+                                Skip a day
                               </button>
                             )}
-                            <button type="button" disabled={busy} onClick={() => handleCancel(item)} className={secondaryButton}>
-                              Cancel class
+                            <button type="button" disabled={busy} onClick={() => handleCancel(item)} className={smallButton}>
+                              Cancel
                             </button>
                           </>
                         )}
@@ -780,6 +859,7 @@ export default function TimetableManager() {
               );
             })}
           </tbody>
+          ))}
         </table>
         <DataState
           loading={classes.loading}
