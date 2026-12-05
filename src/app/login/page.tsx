@@ -52,7 +52,7 @@ export default function LoginPage() {
             {/* The college's wave artwork */}
             <div
                 className="fixed inset-0 -z-10 bg-cover bg-center bg-no-repeat"
-                style={{ backgroundImage: "url('/login-bg.jpg')" }}
+                style={{ backgroundImage: "url('/login-bg.webp')" }}
             />
 
             <div className="my-auto w-full max-w-sm rounded-3xl border border-line bg-white px-6 py-8 sm:px-8">
