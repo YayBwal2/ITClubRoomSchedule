@@ -1,7 +1,7 @@
 "use client";
 
 import { formatTimeRange } from "@/lib/format";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   cancelClassSchedule,
   deleteClassSchedule,
@@ -76,6 +76,16 @@ function toTimeInput(value: string): string {
 }
 
 const subscribeNothing = () => () => {};
+
+/** "14:30" from minutes after midnight, or "" when out of range. */
+function minutesToTimeInput(value: string | null): string {
+  const minutes = Number(value);
+  if (value === null || !Number.isInteger(minutes) || minutes < 0 || minutes >= 24 * 60) {
+    return "";
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
 
 /** The next date this weekly class would meet, as a starting suggestion. */
 function nextMeeting(item: ClassSchedule, today: string): string {
@@ -175,6 +185,33 @@ export default function TimetableManager() {
           }
     );
   };
+
+  // A free time picked on the room schedule opens a new class at that time:
+  // weekly on that weekday, starting that day. Read once, then cleared.
+  const linkRead = useRef(false);
+  useEffect(() => {
+    if (!canEdit || linkRead.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("add") !== "1") return;
+    const date = params.get("date") ?? "";
+    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "";
+    const day = validDate ? getDayOfWeekFromDate(validDate) : null;
+    const prefill = {
+      ...EMPTY_FORM,
+      room_id: params.get("room") ?? "",
+      day_of_week: day ?? EMPTY_FORM.day_of_week,
+      start_date: validDate,
+      start_time: minutesToTimeInput(params.get("start")) || EMPTY_FORM.start_time,
+      end_time: minutesToTimeInput(params.get("end")) || EMPTY_FORM.end_time,
+    };
+    const timer = setTimeout(() => {
+      linkRead.current = true;
+      window.history.replaceState(null, "", window.location.pathname);
+      setEditing("new");
+      setForm(prefill);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [canEdit]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

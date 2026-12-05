@@ -27,6 +27,7 @@ import {
 import { subscribeScheduleUpdates } from "@/lib/schedule-sync";
 import { getScheduleBoard } from "@/actions/bookings";
 import { loadCurrentProfile } from "@/lib/profile-cache";
+import { canEditTimetable } from "@/lib/permissions";
 import { DaySchedule, Room } from "@/types/database";
 import {
   ArrowsClockwiseIcon,
@@ -127,7 +128,7 @@ function FreeSlot({
   );
   if (!href) return <span className={base}>{content}</span>;
   return (
-    <Link href={href} aria-label={`Book ${label}`} title={`Book ${time}`} className={`${base} hover:bg-mint-strong`}>
+    <Link href={href} aria-label={label} title={label} className={`${base} hover:bg-mint-strong`}>
       {content}
     </Link>
   );
@@ -141,6 +142,8 @@ export default function CalendarGrid() {
   const selectedDate = pickedDate || today;
   const [currentRole, setCurrentRole] = useState<string>("coordinator");
   const [hasDuties, setHasDuties] = useState(false);
+  // Admins and class SSEs add classes; coordinators request rooms.
+  const [addsClasses, setAddsClasses] = useState(false);
   const [liveRooms, setLiveRooms] = useState<Room[]>([]);
   // The loaded day is stored with its date, so one day is never shown as another.
   const [loaded, setLoaded] = useState<(DaySchedule & { date: string }) | null>(
@@ -171,6 +174,7 @@ export default function CalendarGrid() {
       if (profileRes.data) {
         setCurrentRole(profileRes.data.role);
         setHasDuties(Boolean(profileRes.data.sse_duties?.length));
+        setAddsClasses(canEditTimetable(profileRes.data));
       } else if (saved) {
         setCurrentRole(saved);
       }
@@ -328,11 +332,19 @@ export default function CalendarGrid() {
           </span>
         );
       }
-      const href =
-        currentRole === "sse"
-          ? null
-          : `/bookings?openModal=true&campus=${encodeURIComponent(selectedCampus)}&room=${encodeURIComponent(room.name)}${selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : ""}&start=${segment.start}&end=${segment.end}`;
-      return <FreeSlot href={href} label={`${room.name}, ${span(segment)}`} time={span(segment)} />;
+      const dateParam = selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : "";
+      const href = addsClasses
+        ? `/timetable?add=1&room=${encodeURIComponent(room.id)}${dateParam}&start=${segment.start}&end=${segment.end}`
+        : currentRole === "coordinator"
+          ? `/bookings?openModal=true&campus=${encodeURIComponent(selectedCampus)}&room=${encodeURIComponent(room.name)}${dateParam}&start=${segment.start}&end=${segment.end}`
+          : null;
+      return (
+        <FreeSlot
+          href={href}
+          label={`${addsClasses ? "Add a class in" : "Book"} ${room.name}, ${span(segment)}`}
+          time={span(segment)}
+        />
+      );
     }
     return (
       <div className="flex h-full flex-col gap-1">
@@ -351,7 +363,7 @@ export default function CalendarGrid() {
     ? formatDay(selectedDate, { weekday: "long", day: "numeric", month: "long" })
     : "";
   const week = selectedDate ? weekOf(selectedDate) : [];
-  const canBook = currentRole !== "sse";
+  const canBook = currentRole === "coordinator" || addsClasses;
   const roundButton =
     "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-white text-stone-800 hover:bg-stone-100 cursor-pointer disabled:opacity-50 disabled:cursor-default";
   const emptyMessage = !hasDayData
@@ -394,10 +406,14 @@ export default function CalendarGrid() {
           </button>
           {canBook && (
             <Link
-              href={`/bookings?openModal=true&campus=${encodeURIComponent(selectedCampus)}${selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : ""}`}
+              href={
+                addsClasses
+                  ? `/timetable?add=1${selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : ""}`
+                  : `/bookings?openModal=true&campus=${encodeURIComponent(selectedCampus)}${selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : ""}`
+              }
               className="inline-flex h-10 items-center rounded-full px-4 bg-[#DE0808] hover:bg-[#C20707] text-white text-sm font-semibold"
             >
-              Request a room
+              {addsClasses ? "Add a class" : "Request a room"}
             </Link>
           )}
         </div>
