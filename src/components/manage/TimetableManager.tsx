@@ -34,6 +34,7 @@ import {
   useServerData,
 } from "@/components/manage/shared";
 import { badge } from "@/lib/ui";
+import TimetableImport from "@/components/manage/TimetableImport";
 
 const DAYS: DayOfWeek[] = [
   "Monday",
@@ -112,6 +113,7 @@ export default function TimetableManager() {
   // null: form closed. "new": creating. Otherwise the class being edited.
   const [editing, setEditing] = useState<ClassSchedule | "new" | null>(null);
   const [campus, setCampus] = useState("");
+  const [importing, setImporting] = useState(false);
   // The weekly class whose "skip a date" box is open.
   const [skipping, setSkipping] = useState<{ id: string; date: string } | null>(
     null
@@ -284,6 +286,11 @@ export default function TimetableManager() {
             Add class
           </button>
         )}
+        {canEdit && !importing && (
+          <button type="button" onClick={() => setImporting(true)} className={secondaryButton}>
+            Import from spreadsheet
+          </button>
+        )}
         <select
           aria-label="Filter by campus"
           className={`${inputClass} !w-auto`}
@@ -296,6 +303,14 @@ export default function TimetableManager() {
           ))}
         </select>
       </div>
+
+      {canEdit && importing && (
+        <TimetableImport
+          rooms={rooms.data ?? []}
+          onClose={() => setImporting(false)}
+          onSaved={classes.reload}
+        />
+      )}
 
       {canEdit && editing && (
         <form onSubmit={handleSubmit} className={`${cardClass} p-6 space-y-4`}>
