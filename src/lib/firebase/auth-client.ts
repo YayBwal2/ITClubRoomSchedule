@@ -6,6 +6,7 @@ import {
   updatePassword,
 } from "firebase/auth";
 import { getFirebaseClient, isFirebaseClientConfigured } from "@/lib/firebase/client";
+import { forgetCurrentProfile } from "@/lib/profile-cache";
 import { Profile } from "@/types/database";
 
 const ROLE_EMAIL_ALIASES: Record<string, string> = {
@@ -43,6 +44,8 @@ export async function signInAndCreateSession(
     throw new Error(payload.error || "Failed to initialize server session.");
   }
 
+  forgetCurrentProfile();
+
   if (typeof window !== "undefined") {
     localStorage.setItem("cfss_current_role", payload.profile.role);
     localStorage.setItem("cfss_user_name", payload.profile.full_name);
@@ -59,6 +62,7 @@ export async function signOutAndClearSession(): Promise<void> {
   }
 
   await fetch("/api/auth/session", { method: "DELETE" }).catch(() => undefined);
+  forgetCurrentProfile();
 
   if (typeof window !== "undefined") {
     localStorage.removeItem("cfss_current_role");

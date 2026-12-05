@@ -78,7 +78,7 @@ registerHooks({
   },
   load(url, ctx, next) {
     if (STUBS[url]) return { format: "module", source: STUBS[url], shortCircuit: true };
-    if (url.endsWith(".ts")) {
+    if (url.startsWith("file:") && new URL(url).pathname.endsWith(".ts")) {
       const source = ts.transpileModule(fs.readFileSync(fileURLToPath(url), "utf8"), { compilerOptions: { module: 99, target: 99, isolatedModules: true } }).outputText;
       return { format: "module", source, shortCircuit: true };
     }
@@ -86,8 +86,12 @@ registerHooks({
   },
 });
 
-/** Import a source file, e.g. load("actions/admin"). */
-export const load = (path) => import(pathToFileURL(`${ROOT}/src/${path}.ts`).href);
+/**
+ * Import a source file, e.g. load("actions/admin"). A distinct `instance` gives
+ * a separate copy with its own memory, like another server.
+ */
+export const load = (path, instance = "") =>
+  import(pathToFileURL(`${ROOT}/src/${path}.ts`).href + (instance && `?${instance}`));
 
 export const clearStore = () => { store = {}; globalThis.__cookies.clear(); };
 export const get = (c, id) => col(c).get(id);

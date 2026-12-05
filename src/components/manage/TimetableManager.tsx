@@ -1,10 +1,23 @@
 "use client";
 
-import { useState } from "react";
-import { cancelClassSchedule, deleteClassSchedule, getClassScheduleDirectory } from "@/actions/admin";
+import { formatTimeRange } from "@/lib/format";
+import { useState, useSyncExternalStore } from "react";
+import {
+  cancelClassSchedule,
+  deleteClassSchedule,
+  getClassScheduleDirectory,
+  restoreClassDate,
+  skipClassDate,
+} from "@/actions/admin";
 import { getRoomDirectory } from "@/actions/rooms";
 import { createClassSchedule, updateClassSchedule } from "@/actions/schedules";
-import { getDayOfWeekFromDate, parseTimeToMinutes } from "@/lib/firebase/collections";
+import {
+  getDayOfWeekFromDate,
+  getTodayYangonDate,
+  parseTimeToMinutes,
+} from "@/lib/firebase/collections";
+import { addDays, findClassClash, occursOn } from "@/lib/class-dates";
+import { CLASS_PERIODS, lecturerKey } from "@/lib/class-periods";
 import { ClassSchedule, DayOfWeek } from "@/types/database";
 import {
   DataState,
@@ -20,6 +33,7 @@ import {
   useCurrentUser,
   useServerData,
 } from "@/components/manage/shared";
+import { badge } from "@/lib/ui";
 
 const DAYS: DayOfWeek[] = [
   "Monday",
@@ -39,6 +53,9 @@ const EMPTY_FORM = {
   batch: "",
   day_of_week: "Monday" as DayOfWeek,
   date: "",
+  start_date: "",
+  end_date: "",
+  replace_regular: false,
   start_time: "09:00",
   end_time: "11:00",
 };
@@ -58,15 +75,81 @@ function toTimeInput(value: string): string {
   return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 }
 
+const subscribeNothing = () => () => {};
+
+/** The next date this weekly class would meet, as a starting suggestion. */
+function nextMeeting(item: ClassSchedule, today: string): string {
+  let date = item.start_date && item.start_date > today ? item.start_date : today;
+  for (let i = 0; i < 400; i += 1) {
+    if (item.end_date && date > item.end_date) return "";
+    if (
+      getDayOfWeekFromDate(date) === item.day_of_week &&
+      !item.skipped_dates?.includes(date)
+    ) {
+      return date;
+    }
+    date = addDays(date, 1);
+  }
+  return "";
+}
+
 export default function TimetableManager() {
   const classes = useServerData(getClassScheduleDirectory);
   const rooms = useServerData(getRoomDirectory);
-  const { isAdmin } = useCurrentUser();
+  const { isAdmin, canEditTimetable: canEdit } = useCurrentUser();
   const { busy, notice, run } = useAction(classes.reload);
   const [form, setForm] = useState(EMPTY_FORM);
   // null: form closed. "new": creating. Otherwise the class being edited.
   const [editing, setEditing] = useState<ClassSchedule | "new" | null>(null);
   const [campus, setCampus] = useState("");
+  // The weekly class whose "skip a date" box is open.
+  const [skipping, setSkipping] = useState<{ id: string; date: string } | null>(
+    null
+  );
+  // Today is only known in the browser; the server render leaves it empty.
+  const today = useSyncExternalStore(subscribeNothing, getTodayYangonDate, () => "");
+
+  // Names already in use, offered while typing so one person is spelt one way.
+  const lecturers = [
+    ...new Set(classes.data?.map((c) => c.lecturer_name.trim()) ?? []),
+  ].sort();
+
+  /** What already uses a period, for the room, day and teacher in the form. */
+  const periodStatus = (start: string, end: string): string => {
+    const teacher = lecturerKey(form.lecturer_name);
+    if (!today || !classes.data || (!form.room_id && !teacher)) return "";
+    const slot = {
+      id: editing && editing !== "new" ? editing.id : undefined,
+      date: form.date || undefined,
+      day: (form.date && getDayOfWeekFromDate(form.date)) || form.day_of_week,
+      start_date: form.start_date || undefined,
+      end_date: form.end_date || undefined,
+      skipped_dates:
+        !form.date && editing && editing !== "new" ? editing.skipped_dates : [],
+      startMinutes: parseTimeToMinutes(start),
+      endMinutes: parseTimeToMinutes(end),
+    };
+    // A replacement takes over the weekly class in its room, so ignore that one.
+    const replaces =
+      form.date && form.replace_regular
+        ? classes.data
+            .filter(
+              (c) => !c.date && c.room_id === form.room_id && occursOn(c, form.date)
+            )
+            .map((c) => c.id)
+        : [];
+    const taken = (matches: (c: ClassSchedule) => boolean) =>
+      Boolean(
+        findClassClash({ ...slot, replaces }, classes.data!, today, matches)
+      );
+    const room = Boolean(form.room_id) && taken((c) => c.room_id === form.room_id);
+    const busyTeacher =
+      Boolean(teacher) && taken((c) => lecturerKey(c.lecturer_name) === teacher);
+    if (room && busyTeacher) return "Room and lecturer busy";
+    if (room) return "Room taken";
+    if (busyTeacher) return "Lecturer busy";
+    return "No class clash";
+  };
 
   const campuses = [...new Set(classes.data?.map((c) => c.campus) ?? [])].sort();
   const visible = classes.data?.filter((c) => !campus || c.campus === campus);
@@ -84,6 +167,9 @@ export default function TimetableManager() {
             batch: target.batch,
             day_of_week: target.day_of_week,
             date: target.date ?? "",
+            start_date: target.start_date ?? "",
+            end_date: target.end_date ?? "",
+            replace_regular: Boolean(target.replaces_class_ids?.length),
             start_time: toTimeInput(target.start_time),
             end_time: toTimeInput(target.end_time),
           }
@@ -94,8 +180,11 @@ export default function TimetableManager() {
     e.preventDefault();
     if (!editing) return;
     const room = rooms.data?.find((r) => r.id === form.room_id);
-    const { date, ...rest } = form;
-    // A one-off class takes its weekday from the date.
+    const { date, start_date, end_date, replace_regular, ...rest } = form;
+    // A one-off class takes its weekday from the date and has no date range.
+    const dates = date
+      ? { date, start_date: "", end_date: "", replace_regular }
+      : { date: "", start_date, end_date, replace_regular: false };
     const fields = {
       ...rest,
       day_of_week: (date && getDayOfWeekFromDate(date)) || form.day_of_week,
@@ -107,17 +196,27 @@ export default function TimetableManager() {
             () =>
               createClassSchedule({
                 ...fields,
-                ...(date ? { date } : {}),
+                ...dates,
                 campus: room?.campus ?? "",
                 room_name: room?.name ?? "",
               }),
             () => `${fields.course_title} was added.`
           )
         : await run(
-            () => updateClassSchedule(editing.id, { ...fields, date }),
+            () => updateClassSchedule(editing.id, { ...fields, ...dates }),
             () => `${fields.course_title} was updated.`
           );
     if (saved) setEditing(null);
+  };
+
+  const handleSkip = async (item: ClassSchedule) => {
+    if (!skipping?.date) return;
+    const date = skipping.date;
+    const saved = await run(
+      () => skipClassDate(item.id, date),
+      () => `${item.course_title} will not meet on ${date}.`
+    );
+    if (saved) setSkipping(null);
   };
 
   const handleCancel = (item: ClassSchedule) => {
@@ -138,14 +237,14 @@ export default function TimetableManager() {
 
   return (
     <ManageShell
-      title="Class Timetable"
-      description="Weekly and one-off classes, including cancelled entries."
+      title="Class timetable"
+      description="Weekly and single date classes, including cancelled ones."
       notice={notice}
     >
       <div className="flex flex-wrap items-center gap-3">
-        {isAdmin && !editing && (
+        {canEdit && !editing && (
           <button type="button" onClick={() => openForm("new")} className={primaryButton}>
-            Add Class
+            Add class
           </button>
         )}
         <select
@@ -161,9 +260,9 @@ export default function TimetableManager() {
         </select>
       </div>
 
-      {isAdmin && editing && (
-        <form onSubmit={handleSubmit} className={`${cardClass} p-5 space-y-4`}>
-          <h2 className="font-black text-slate-900">
+      {canEdit && editing && (
+        <form onSubmit={handleSubmit} className={`${cardClass} p-6 space-y-4`}>
+          <h2 className="font-semibold text-stone-900">
             {editing === "new" ? "New class" : `Edit ${editing.course_title}`}
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -188,13 +287,14 @@ export default function TimetableManager() {
                 <input
                   required
                   maxLength={120}
+                  list={key === "lecturer_name" ? "lecturer-names" : undefined}
                   className={inputClass}
                   value={form[key]}
                   onChange={(e) => setForm({ ...form, [key]: e.target.value })}
                 />
               </Field>
             ))}
-            <Field label="One-off date (leave empty if weekly)">
+            <Field label="Single date (leave empty if weekly)">
               <input
                 type="date"
                 className={inputClass}
@@ -214,6 +314,27 @@ export default function TimetableManager() {
                 ))}
               </select>
             </Field>
+            {!form.date && (
+              <>
+                <Field label="First day (optional)">
+                  <input
+                    type="date"
+                    className={inputClass}
+                    value={form.start_date}
+                    onChange={(e) => setForm({ ...form, start_date: e.target.value })}
+                  />
+                </Field>
+                <Field label="Last day (optional)">
+                  <input
+                    type="date"
+                    className={inputClass}
+                    min={form.start_date || undefined}
+                    value={form.end_date}
+                    onChange={(e) => setForm({ ...form, end_date: e.target.value })}
+                  />
+                </Field>
+              </>
+            )}
             <Field label="Starts">
               <input
                 required
@@ -233,9 +354,83 @@ export default function TimetableManager() {
               />
             </Field>
           </div>
+          <datalist id="lecturer-names">
+            {lecturers.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-semibold text-stone-500">
+              Common times (optional)
+            </legend>
+            <div className="flex flex-wrap gap-2">
+              {CLASS_PERIODS.map((period) => {
+                const chosen =
+                  form.start_time === period.start && form.end_time === period.end;
+                const status = periodStatus(period.start, period.end);
+                return (
+                  <button
+                    key={period.label}
+                    type="button"
+                    aria-pressed={chosen}
+                    onClick={() =>
+                      setForm({ ...form, start_time: period.start, end_time: period.end })
+                    }
+                    className={`px-3 py-2 rounded-xl border text-left text-xs font-medium cursor-pointer ${
+                      chosen
+                        ? "border-[#DE0808] bg-red-50 text-stone-900"
+                        : "border-stone-200 bg-white text-stone-700 hover:bg-stone-100"
+                    }`}
+                  >
+                    <span className="block font-semibold">
+                      {period.label}: {formatTimeRange(period.start, period.end)}
+                    </span>
+                    {status && (
+                      <span
+                        className={
+                          status === "No class clash" ? "text-emerald-700" : "text-rose-700"
+                        }
+                      >
+                        {status}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {form.start_time && form.end_time && periodStatus(form.start_time, form.end_time) && (
+              <p className="text-sm text-stone-800">
+                {formatTimeRange(form.start_time, form.end_time)}:{" "}
+                <span
+                  className={
+                    periodStatus(form.start_time, form.end_time) === "No class clash"
+                      ? "font-semibold text-emerald-700"
+                      : "font-semibold text-rose-700"
+                  }
+                >
+                  {periodStatus(form.start_time, form.end_time)}
+                </span>
+              </p>
+            )}
+            <p className="text-xs text-stone-500">
+              Any start and end time works; these are only shortcuts. Approved events are checked when you save.
+            </p>
+          </fieldset>
+          {form.date && (
+            <label className="flex items-center gap-2 text-xs font-medium text-stone-700">
+              <input
+                type="checkbox"
+                checked={form.replace_regular}
+                onChange={(e) =>
+                  setForm({ ...form, replace_regular: e.target.checked })
+                }
+              />
+              Replace the regular class in this room and time on that date
+            </label>
+          )}
           <div className="flex gap-2">
             <button type="submit" disabled={busy} className={primaryButton}>
-              {busy ? "Saving..." : "Save Class"}
+              {busy ? "Saving..." : "Save class"}
             </button>
             <button type="button" onClick={() => setEditing(null)} className={secondaryButton}>
               Close
@@ -245,39 +440,89 @@ export default function TimetableManager() {
       )}
 
       <div className={`${cardClass} overflow-x-auto`}>
-        <table className="w-full text-xs">
-          <thead className="bg-slate-50 text-slate-500 uppercase">
+        <table className="stack-table w-full text-sm">
+          <thead className="border-b border-line text-stone-700">
             <tr>
               <th className={headCell}>Class</th>
               <th className={headCell}>When</th>
               <th className={headCell}>Room</th>
               <th className={headCell}>Status</th>
-              {isAdmin && <th className={headCell}>Actions</th>}
+              {canEdit && <th className={headCell}>Actions</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-stone-200">
             {visible?.map((item) => {
               const cancelled = item.status === "cancelled";
               return (
-                <tr key={item.id} className={cancelled ? "text-slate-400" : ""}>
+                <tr key={item.id} className={cancelled ? "text-stone-400" : ""}>
                   <td className={cell}>
-                    <div className="font-black">{item.course_title}</div>
+                    <div className="font-semibold">{item.course_title}</div>
                     {item.course_code} • {item.batch} • {item.lecturer_name}
                   </td>
-                  <td className={cell}>
+                  <td data-label="When" className={cell}>
                     {item.date ? `${item.date} (${item.day_of_week})` : `Every ${item.day_of_week}`}
                     <div>
-                      {item.start_time} - {item.end_time}
+                      {formatTimeRange(item.start_time, item.end_time)}
                     </div>
+                    {(item.start_date || item.end_date) && (
+                      <div className="text-stone-500">
+                        {item.start_date ?? "Any date"} to {item.end_date ?? "no end"}
+                      </div>
+                    )}
+                    {item.replaces_class_ids?.length ? (
+                      <div className="font-medium text-amber-700">
+                        Replaces{" "}
+                        {item.replaces_class_ids
+                          .map(
+                            (id) =>
+                              classes.data?.find((c) => c.id === id)?.course_title ??
+                              "a removed class"
+                          )
+                          .join(", ")}
+                      </div>
+                    ) : null}
+                    {item.skipped_dates
+                      ?.filter((date) => date >= today)
+                      .map((date) => (
+                        <div key={date} className="mt-1 flex items-center gap-2 text-amber-700">
+                          <span>Skips {date}</span>
+                          {canEdit && !cancelled && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-label={`Restore ${item.course_title} on ${date}`}
+                              onClick={() =>
+                                void run(
+                                  () => restoreClassDate(item.id, date),
+                                  () => `${item.course_title} meets on ${date} again.`
+                                )
+                              }
+                              className={secondaryButton}
+                            >
+                              Restore
+                            </button>
+                          )}
+                        </div>
+                      ))}
                   </td>
-                  <td className={cell}>
+                  <td data-label="Room" className={cell}>
                     {item.room_name}
                     <div>{item.campus}</div>
                   </td>
-                  <td className={`${cell} font-black`}>{cancelled ? "Cancelled" : "Active"}</td>
-                  {isAdmin && (
+                  <td data-label="Status" className={cell}>
+                    <span className={badge(cancelled ? "rose" : "mint")}>
+                      {cancelled
+                      ? "Cancelled"
+                      : today && (item.date || item.end_date || today) < today
+                        ? "Finished"
+                        : today && item.start_date && item.start_date > today
+                          ? "Not started"
+                          : "Active"}
+                    </span>
+                  </td>
+                  {canEdit && (
                     <td className={cell}>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-2">
                         <button type="button" disabled={busy} onClick={() => openForm(item)} className={secondaryButton}>
                           Edit
                         </button>
@@ -296,16 +541,58 @@ export default function TimetableManager() {
                             >
                               Reactivate
                             </button>
-                            <button type="button" disabled={busy} onClick={() => handleDelete(item)} className={secondaryButton}>
-                              Delete
-                            </button>
+                            {isAdmin && (
+                              <button type="button" disabled={busy} onClick={() => handleDelete(item)} className={secondaryButton}>
+                                Delete
+                              </button>
+                            )}
                           </>
                         ) : (
-                          <button type="button" disabled={busy} onClick={() => handleCancel(item)} className={secondaryButton}>
-                            Cancel Class
-                          </button>
+                          <>
+                            {!item.date && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  setSkipping({ id: item.id, date: nextMeeting(item, today) })
+                                }
+                                className={secondaryButton}
+                              >
+                                Skip a date
+                              </button>
+                            )}
+                            <button type="button" disabled={busy} onClick={() => handleCancel(item)} className={secondaryButton}>
+                              Cancel class
+                            </button>
+                          </>
                         )}
                       </div>
+                      {skipping?.id === item.id && !cancelled && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <input
+                            type="date"
+                            aria-label={`Date on which ${item.course_title} does not meet`}
+                            className={`${inputClass} !w-auto`}
+                            min={today}
+                            max={item.end_date}
+                            value={skipping.date}
+                            onChange={(e) =>
+                              setSkipping({ id: item.id, date: e.target.value })
+                            }
+                          />
+                          <button
+                            type="button"
+                            disabled={busy || !skipping.date}
+                            onClick={() => void handleSkip(item)}
+                            className={primaryButton}
+                          >
+                            Skip this date
+                          </button>
+                          <button type="button" onClick={() => setSkipping(null)} className={secondaryButton}>
+                            Close
+                          </button>
+                        </div>
+                      )}
                     </td>
                   )}
                 </tr>

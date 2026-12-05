@@ -101,32 +101,37 @@ export async function getAuthenticatedActor(): Promise<AuthenticatedActor | null
   const idTokenCookie = cookieStore.get("cfss_token")?.value || null;
   const sessionCookie = cookieStore.get("cfss_session")?.value || null;
 
-  let uid: string | null = null;
-  let email = "";
+  const idToken = bearerToken || idTokenCookie;
+  if (!idToken && !sessionCookie) {
+    return null;
+  }
+  const verify = (checkRevoked: boolean) =>
+    idToken
+      ? auth.verifyIdToken(idToken, checkRevoked)
+      : auth.verifySessionCookie(sessionCookie!, checkRevoked);
 
+  // Checks the signature and expiry only, which needs no network call. It says
+  // whose profile to read; nothing is trusted until the revocation check passes.
+  let claimed: Awaited<ReturnType<typeof verify>>;
   try {
-    if (bearerToken || idTokenCookie) {
-      const decoded = await auth.verifyIdToken(
-        (bearerToken || idTokenCookie)!,
-        true
-      );
-      uid = decoded.uid;
-      email = decoded.email || "";
-    } else if (sessionCookie) {
-      const decoded = await auth.verifySessionCookie(sessionCookie, true);
-      uid = decoded.uid;
-      email = decoded.email || "";
-    }
+    claimed = await verify(false);
   } catch {
     return null;
   }
-
+  const { uid, email = "" } = claimed;
   if (!uid) {
     return null;
   }
 
-  const profileSnap = await db.collection(COLLECTIONS.PROFILES).doc(uid).get();
-  if (!profileSnap.exists) {
+  // Both need the network, so they run side by side.
+  const [stillValid, profileSnap] = await Promise.all([
+    verify(true).then(
+      () => true,
+      () => false
+    ),
+    db.collection(COLLECTIONS.PROFILES).doc(uid).get(),
+  ]);
+  if (!stillValid || !profileSnap.exists) {
     return null;
   }
 

@@ -15,11 +15,16 @@ import {
   errorMessage,
   mapProposalToBooking,
   requireActor,
+  requireReviewer,
+  requireTimetableEditor,
 } from "@/lib/firebase/action-helpers";
 import {
+  assertLecturerFree,
   assertNoRoomOverlap,
+  assertReplacedClassesCanReturn,
   writeAuditLogInTransaction,
 } from "@/lib/firebase/overlap";
+import { classesOnDate, isWithinRange } from "@/lib/class-dates";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import {
   ActivityProposal,
@@ -34,8 +39,10 @@ import {
 
 /*
  * Authorization model for every action in this file:
- * - Read queries: Admin and SSE (SSE is view-only).
- * - Anything that writes: Admin only.
+ * - Read queries: Admin and SSE.
+ * - Answering club requests: Admin, or an SSE with the "club" duty.
+ * - Changing classes: Admin, or an SSE with the "class" duty.
+ * - Deleting records and granting access: Admin only.
  */
 
 const VIEWER_ROLES = ["admin", "sse"] as const;
@@ -72,6 +79,27 @@ export async function getPendingProposals(): Promise<{
   error: string | null;
 }> {
   return getProposalsForReview({ status: "pending" });
+}
+
+/**
+ * The Overview screen's data in one request (see getScheduleBoard for why).
+ * Each of the reads below checks the caller itself.
+ */
+export async function getOverview(date: string): Promise<{
+  data: { sessions: TimetableSession[]; pending: ActivityProposal[] } | null;
+  error: string | null;
+}> {
+  const [timetable, pending] = await Promise.all([
+    getTimetableForDate({ date }),
+    getPendingProposals(),
+  ]);
+  if (!timetable.data || !pending.data) {
+    return { data: null, error: timetable.error || pending.error };
+  }
+  return {
+    data: { sessions: timetable.data, pending: pending.data },
+    error: null,
+  };
 }
 
 /**
@@ -164,9 +192,8 @@ export async function reviewActivityProposal(
   expectedUpdatedAt?: string
 ): Promise<{ success: boolean; error: string | null }> {
   try {
-    const auth = await requireActor(
-      ADMIN_ROLES,
-      "Forbidden: Only School Admins can approve or reject proposals."
+    const auth = await requireReviewer(
+      "Forbidden: Only Admin or the club SSE can approve or reject proposals."
     );
     if (!auth.ok) return { success: false, error: auth.error };
 
@@ -363,18 +390,17 @@ export async function getTimetableForDate(filters: {
 
     // A date-specific class can match both queries, so de-duplicate by id.
     const classDocs = new Map(
-      [...weeklySnap.docs, ...datedSnap.docs].map((doc) => [doc.id, doc])
+      [...weeklySnap.docs, ...datedSnap.docs].map((doc) => [
+        doc.id,
+        { ...(doc.data() as ClassSchedule), id: doc.id },
+      ])
     );
     const sessions: TimetableSession[] = [];
 
-    for (const doc of classDocs.values()) {
-      const s = doc.data() as ClassSchedule;
-      if (s.status === "cancelled") continue;
-      if (s.date && s.date !== date) continue;
-
+    for (const s of classesOnDate([...classDocs.values()], date)) {
       const { start, end } = getTimeWindow(s);
       sessions.push({
-        id: doc.id,
+        id: s.id,
         source: "class_schedule",
         title: s.course_title,
         subtitle: `${s.batch} • ${s.lecturer_name}`,
@@ -473,9 +499,8 @@ export async function cancelClassSchedule(
   scheduleId: string
 ): Promise<{ success: boolean; error: string | null }> {
   try {
-    const auth = await requireActor(
-      ADMIN_ROLES,
-      "Forbidden: Only Admins can cancel class schedules."
+    const auth = await requireTimetableEditor(
+      "Forbidden: Only Admin or the class SSE can cancel class schedules."
     );
     if (!auth.ok) return { success: false, error: auth.error };
     if (!isDocumentId(scheduleId)) {
@@ -492,6 +517,14 @@ export async function cancelClassSchedule(
       const schedule = snap.data() as ClassSchedule;
       if (schedule.status === "cancelled") {
         throw new Error("This class has already been cancelled.");
+      }
+      // Cancelling a replacement brings the regular class back that day.
+      if (schedule.date && schedule.replaces_class_ids?.length) {
+        await assertReplacedClassesCanReturn(tx, db, {
+          replacementId: scheduleId,
+          classIds: schedule.replaces_class_ids,
+          date: schedule.date,
+        });
       }
 
       tx.update(ref, {
@@ -566,6 +599,110 @@ export async function deleteClassSchedule(
     return {
       success: false,
       error: errorMessage(err, "Failed to delete class schedule"),
+    };
+  }
+}
+
+/**
+ * Stop a weekly class meeting on one date, freeing the room (a holiday, or an
+ * activity that takes its place).
+ */
+export async function skipClassDate(
+  scheduleId: string,
+  date: string
+): Promise<{ success: boolean; error: string | null }> {
+  return changeSkippedDate(scheduleId, date, "skip");
+}
+
+/** Let a weekly class meet again on a skipped date, if the room is still free. */
+export async function restoreClassDate(
+  scheduleId: string,
+  date: string
+): Promise<{ success: boolean; error: string | null }> {
+  return changeSkippedDate(scheduleId, date, "restore");
+}
+
+async function changeSkippedDate(
+  scheduleId: string,
+  date: string,
+  change: "skip" | "restore"
+): Promise<{ success: boolean; error: string | null }> {
+  try {
+    const auth = await requireTimetableEditor(
+      "Forbidden: Only Admin or the class SSE can change class dates."
+    );
+    if (!auth.ok) return { success: false, error: auth.error };
+    if (!isDocumentId(scheduleId)) {
+      return { success: false, error: "Invalid class schedule ID." };
+    }
+    if (!isCalendarDate(date)) {
+      return { success: false, error: "Please provide a valid date (YYYY-MM-DD)." };
+    }
+
+    const { actor, db } = auth;
+    const ref = db.collection(COLLECTIONS.CLASS_SCHEDULES).doc(scheduleId);
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new Error("Class schedule not found.");
+
+      const schedule = snap.data() as ClassSchedule;
+      if (schedule.date || schedule.status === "cancelled") {
+        throw new Error("Only an active weekly class can skip single dates.");
+      }
+
+      const skipped = new Set(schedule.skipped_dates ?? []);
+      if (change === "skip") {
+        if (date < getTodayYangonDate()) {
+          throw new Error("That date has already passed.");
+        }
+        if (
+          getDayOfWeekFromDate(date) !== schedule.day_of_week ||
+          !isWithinRange(schedule, date)
+        ) {
+          throw new Error(`This class does not meet on ${date}.`);
+        }
+        if (skipped.has(date)) {
+          throw new Error("That date is already skipped.");
+        }
+        skipped.add(date);
+      } else {
+        if (!skipped.delete(date)) {
+          throw new Error("That date is not skipped.");
+        }
+        if (date >= getTodayYangonDate()) {
+          const { start, end } = getTimeWindow(schedule);
+          const slot = {
+            roomId: schedule.room_id,
+            activityDate: date,
+            startMinutes: start,
+            endMinutes: end,
+            excludeScheduleId: scheduleId,
+          };
+          await assertNoRoomOverlap(tx, db, slot);
+          await assertLecturerFree(tx, db, schedule.lecturer_name, slot);
+        }
+      }
+
+      tx.update(ref, {
+        skipped_dates: [...skipped].sort(),
+        ...buildAuditUpdateFields(actor.uid),
+      });
+      writeAuditLogInTransaction(tx, db, {
+        collection: "class_schedules",
+        document_id: scheduleId,
+        action: "update",
+        actor_id: actor.uid,
+        actor_role: actor.role,
+        details: { [change === "skip" ? "skipped_date" : "restored_date"]: date },
+      });
+    });
+
+    return { success: true, error: null };
+  } catch (err) {
+    return {
+      success: false,
+      error: errorMessage(err, "Failed to change the class date"),
     };
   }
 }

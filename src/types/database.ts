@@ -1,6 +1,9 @@
 // User Roles in the Scheduling System
 export type UserRole = "coordinator" | "sse" | "admin";
 
+// Extra responsibilities an Admin gives an SSE
+export type SseDuty = "club" | "class";
+
 // Proposal Lifecycle Statuses
 export type ProposalStatus = "pending" | "approved" | "rejected" | "cancelled";
 
@@ -34,6 +37,8 @@ export interface Profile extends AuditFields {
   email: string;
   full_name: string;
   role: UserRole;
+  /** What an SSE may change; none means view only */
+  sse_duties?: SseDuty[];
   club_name?: string | null;
   phone_number?: string | null;
   is_active?: boolean;
@@ -113,6 +118,12 @@ export interface RoomBusySlot {
   end_minutes: number;
 }
 
+/** What occupies rooms on one date, as the signed-in user may see it. */
+export interface DaySchedule {
+  classes: ClassSchedule[];
+  proposals: ActivityProposal[];
+}
+
 export interface RoomAvailabilityResult {
   room: Room;
   activity_date: string;
@@ -133,7 +144,11 @@ export interface ClassSchedule extends AuditFields {
   course_title: string;
   lecturer_name: string;
   day_of_week: DayOfWeek;
-  date?: string; // Optional specific date (YYYY-MM-DD)
+  date?: string; // One-off class on this date (YYYY-MM-DD); weekly when empty
+  start_date?: string; // Weekly: first day it may meet
+  end_date?: string; // Weekly: last day it may meet
+  skipped_dates?: string[]; // Weekly: single dates it does not meet
+  replaces_class_ids?: string[]; // One-off: weekly classes it replaces that day
   start_time: string; // e.g. "08:30"
   end_time: string; // e.g. "11:30"
   start_minutes?: number;

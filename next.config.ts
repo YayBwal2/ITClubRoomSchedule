@@ -1,13 +1,8 @@
 import type { NextConfig } from "next";
 
-// Sent with every response. The policy only restricts framing, plugins, <base>
-// and form targets; it does not limit scripts or styles.
+// Sent with every response. The Content Security Policy is set per request in
+// src/proxy.ts because it carries a nonce.
 const securityHeaders = [
-  {
-    key: "Content-Security-Policy",
-    value:
-      "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
-  },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -22,11 +17,13 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  experimental: {
+    // Load only the icons that are used, not the whole library.
+    optimizePackageImports: ["@phosphor-icons/react"],
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
-  cacheComponents: true,
-  partialPrefetching: true,
   turbopack: {
     rules: {
       "*.css": {

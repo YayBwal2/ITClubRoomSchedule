@@ -1,22 +1,23 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import { formatDate, formatTimeRange } from "@/lib/format";
 import {
-  X,
-  Calendar as CalendarIcon,
-  Clock,
-  Building2,
-  CheckCircle2,
-  AlertCircle,
-  Plus,
-  Trash2,
-  ArrowRight,
-  Send,
-  Package,
-  Users,
-  Info,
-  Sparkles,
-} from "lucide-react";
+  ArrowRightIcon,
+  BuildingsIcon,
+  CalendarBlankIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  InfoIcon,
+  PackageIcon,
+  PaperPlaneTiltIcon,
+  PlusIcon,
+  SparkleIcon,
+  TrashIcon,
+  UsersIcon,
+  WarningCircleIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import {
   CAMPUSES_DATA,
   getCampusTabs,
@@ -31,15 +32,14 @@ import { notifyScheduleUpdated } from "@/lib/schedule-sync";
 import {
   checkRoomAvailability,
   createActivityProposal,
-  getActivityProposals,
+  getDaySchedule,
   updateActivityProposal,
 } from "@/actions/bookings";
-import { getCurrentProfile } from "@/actions/profiles";
+import { loadCurrentProfile } from "@/lib/profile-cache";
 import { getRooms } from "@/actions/rooms";
-import { getClassSchedules } from "@/actions/schedules";
 import {
   ActivityProposal,
-  ClassSchedule,
+  DaySchedule,
   Room,
   RoomAvailabilityResult,
 } from "@/types/database";
@@ -69,6 +69,8 @@ interface TimeParts {
   period: "AM" | "PM";
 }
 
+const MINUTE_OPTIONS = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
+
 function minutesToTimeParts(mins: number, fallback: TimeParts): TimeParts {
   if (!Number.isFinite(mins) || mins < 0 || mins > 1440) return fallback;
 
@@ -78,9 +80,8 @@ function minutesToTimeParts(mins: number, fallback: TimeParts): TimeParts {
   let hour12 = totalHours % 12;
   if (hour12 === 0) hour12 = 12;
 
-  const snappedMin = [0, 15, 30, 45].reduce((prev, curr) =>
-    Math.abs(curr - minuteNum) < Math.abs(prev - minuteNum) ? curr : prev
-  );
+  // Classes end at times like 12:20, so minutes go in steps of five.
+  const snappedMin = Math.min(55, Math.round(minuteNum / 5) * 5);
 
   return {
     hour: String(hour12).padStart(2, "0"),
@@ -134,9 +135,10 @@ function buildInitialFormState(
       selectedEquipment: [] as string[],
       formData: {
         title: "",
-        club_name: "IT Club",
+        club_name: "",
         description: "",
-        expected_attendees: 30,
+        // 0 shows as an empty box
+        expected_attendees: 0,
         campus: targetCampus,
         room_name: targetRoom,
         activity_date: prefillData?.activity_date || "",
@@ -260,8 +262,9 @@ function BookingFormModalContent({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [liveRooms, setLiveRooms] = useState<Room[]>([]);
   const [roomsError, setRoomsError] = useState<string | null>(null);
-  const [liveProposals, setLiveProposals] = useState<ActivityProposal[]>([]);
-  const [liveSchedules, setLiveSchedules] = useState<ClassSchedule[]>([]);
+  const [daySchedule, setDaySchedule] = useState<
+    (DaySchedule & { date: string }) | null
+  >(null);
   const [availabilityState, setAvailabilityState] = useState<{
     key: string;
     data: RoomAvailabilityResult;
@@ -278,27 +281,16 @@ function BookingFormModalContent({
   );
   const [formData, setFormData] = useState(initialState.formData);
 
-  // Load live rooms, schedules, proposals, and profile defaults asynchronously
+  // Load live rooms and profile defaults asynchronously
   useEffect(() => {
     let cancelled = false;
 
-    Promise.all([
-      getRooms(),
-      getClassSchedules(),
-      getActivityProposals(),
-      getCurrentProfile(),
-    ]).then(([roomsRes, schedulesRes, proposalsRes, profileRes]) => {
+    Promise.all([getRooms(), loadCurrentProfile()]).then(([roomsRes, profileRes]) => {
       if (cancelled) return;
       if (roomsRes.data) {
         setLiveRooms(roomsRes.data);
       } else {
         setRoomsError(roomsRes.error || "Rooms could not be loaded.");
-      }
-      if (schedulesRes.data) {
-        setLiveSchedules(schedulesRes.data);
-      }
-      if (proposalsRes.data) {
-        setLiveProposals(proposalsRes.data);
       }
       if (!editingProposal) {
         const today = new Intl.DateTimeFormat("en-CA", {
@@ -320,6 +312,23 @@ function BookingFormModalContent({
       cancelled = true;
     };
   }, [editingProposal]);
+
+  // Instant clash hints for the chosen day. The server check stays authoritative.
+  const chosenDate = formData.activity_date;
+  useEffect(() => {
+    if (!chosenDate) return;
+    let cancelled = false;
+
+    getDaySchedule(chosenDate).then((res) => {
+      if (!cancelled && res.data) {
+        setDaySchedule({ ...res.data, date: chosenDate });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chosenDate]);
 
   const formattedStartTime = `${formData.start_hour}:${formData.start_minute} ${formData.start_period}`;
   const formattedEndTime = `${formData.end_hour}:${formData.end_minute} ${formData.end_period}`;
@@ -447,10 +456,20 @@ function BookingFormModalContent({
         ? itemRoomId === roomId
         : itemRoomName === formData.room_name && itemCampus === formData.campus;
 
-    const matchedProposal = liveProposals.find((p) => {
+    const day =
+      daySchedule?.date === formData.activity_date ? daySchedule : null;
+    // Saving a request again in its own slot is allowed.
+    const keepsSlot =
+      editingProposal != null &&
+      editingProposal.room_id === roomId &&
+      editingProposal.activity_date === formData.activity_date &&
+      parseTimeToMinutes(editingProposal.start_time) === startMinutes &&
+      parseTimeToMinutes(editingProposal.end_time) === endMinutes;
+    const matchedProposal = day?.proposals.find((p) => {
       if (p.id === editingProposal?.id) return false;
-      if (p.status !== "approved" || p.activity_date !== formData.activity_date)
-        return false;
+      const holds =
+        p.status === "approved" || (p.status === "pending" && !keepsSlot);
+      if (!holds || p.activity_date !== formData.activity_date) return false;
       if (!isSameRoom(p.room_id, p.campus, p.room_name)) return false;
       const { start: pStart, end: pEnd } = getTimeWindow(p);
       return hasTimeOverlap(startMinutes, endMinutes, pStart, pEnd);
@@ -459,12 +478,15 @@ function BookingFormModalContent({
     if (matchedProposal) {
       return {
         hasConflict: true as const,
-        message: `Room "${formData.room_name}" is already booked for "${matchedProposal.title}" (${matchedProposal.club_name}) from ${matchedProposal.start_time} - ${matchedProposal.end_time}.`,
+        message:
+          matchedProposal.status === "pending"
+            ? `Room "${formData.room_name}" has already been requested from ${matchedProposal.start_time} to ${matchedProposal.end_time}.`
+            : `Room "${formData.room_name}" is unavailable from ${matchedProposal.start_time} to ${matchedProposal.end_time}.`,
       };
     }
 
     const dayName = getDayOfWeekFromDate(formData.activity_date);
-    const matchedSchedule = liveSchedules.find((s) => {
+    const matchedSchedule = day?.classes.find((s) => {
       if (s.status === "cancelled") return false;
       if (!isSameRoom(s.room_id, s.campus, s.room_name)) return false;
       const matchesDay = s.date
@@ -478,7 +500,7 @@ function BookingFormModalContent({
     if (matchedSchedule) {
       return {
         hasConflict: true as const,
-        message: `Room "${formData.room_name}" has a scheduled class "${matchedSchedule.course_title}" (${matchedSchedule.batch}) from ${matchedSchedule.start_time} - ${matchedSchedule.end_time}.`,
+        message: `Room "${formData.room_name}" is unavailable from ${matchedSchedule.start_time} to ${matchedSchedule.end_time}.`,
       };
     }
 
@@ -492,10 +514,9 @@ function BookingFormModalContent({
     endMinutes,
     selectedRoom,
     availability,
-    liveProposals,
-    liveSchedules,
+    daySchedule,
     roomsError,
-    editingProposal?.id,
+    editingProposal,
   ]);
 
   const handleToggleEquipment = (item: string) => {
@@ -630,66 +651,60 @@ function BookingFormModalContent({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-5 overflow-y-auto">
-      <div className="bg-white rounded-3xl max-w-3xl w-full my-auto shadow-2xl border border-slate-200 relative overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-6 overflow-y-auto">
+      <div data-animate="modal" className="bg-white rounded-xl max-w-3xl w-full my-auto shadow-2xl border border-stone-200 relative overflow-hidden flex flex-col max-h-[92vh]">
         {/* Modal Top Header */}
-        <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 sticky top-0 z-10">
+        <div className="p-6 sm:p-6 border-b border-stone-100 flex items-center justify-between bg-stone-50/70 sticky top-0 z-10">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50 text-[#DE0808] text-xs font-bold mb-1 border border-red-200">
-              <CalendarIcon className="w-3.5 h-3.5" />
-              {isEditing ? "Edit Pending Proposal" : "Event Request Form"}
-            </div>
-            <h2 className="font-black text-slate-900 text-lg sm:text-xl">
-              {isEditing
-                ? "Update Room & Activity Proposal"
-                : "Request Room & Activity Proposal"}
+            <h2 className="font-bold text-stone-950 text-lg">
+              {isEditing ? "Edit your request" : "Event request form"}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-white rounded-xl transition-all cursor-pointer"
+            className="p-2 text-stone-400 hover:text-stone-700 hover:bg-white rounded-xl transition-all cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <XIcon className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Scrollable Form Body */}
         <form
           onSubmit={handleSubmit}
-          className="p-5 sm:p-7 overflow-y-auto space-y-6 flex-1"
+          className="p-6 sm:p-8 overflow-y-auto space-y-6 flex-1"
         >
           {/* SECTION 1: Event Overview */}
-          <div className="bg-slate-50/70 rounded-2xl p-5 border border-slate-200/80 space-y-4">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-md bg-[#DE0808] text-white flex items-center justify-center text-[11px]">
-                1
+          <div className="border-b border-line pb-6 space-y-4">
+            <h3 className="text-base font-bold text-stone-950 flex items-center gap-2">
+              <span className="tabular-nums text-stone-500">
+                1.
               </span>
-              <span>Event Overview</span>
+              <span>Event overview</span>
               <span className="text-[#DE0808] text-xs">*</span>
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Event Title *
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Event title *
                 </label>
                 <input
                   type="text"
                   required
                   minLength={3}
-                  placeholder="e.g. IT Club Coding Workshop"
+                  placeholder="e.g. Photography workshop"
                   value={formData.title}
                   onChange={(e) =>
                     setFormData({ ...formData, title: e.target.value })
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:ring-2 focus:ring-[#DE0808]/20 focus:border-[#DE0808] outline-none"
+                  className="w-full px-4 py-3 rounded-xl border border-line bg-white text-sm focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Club or Society *
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Club or society *
                 </label>
                 <input
                   type="text"
@@ -699,15 +714,15 @@ function BookingFormModalContent({
                   onChange={(e) =>
                     setFormData({ ...formData, club_name: e.target.value })
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:ring-2 focus:ring-[#DE0808]/20 focus:border-[#DE0808] outline-none"
+                  className="w-full px-4 py-3 rounded-xl border border-line bg-white text-sm focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="md:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Event Description *
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  What the event is for *
                 </label>
                 <input
                   type="text"
@@ -718,45 +733,45 @@ function BookingFormModalContent({
                   onChange={(e) =>
                     setFormData({ ...formData, description: e.target.value })
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:ring-2 focus:ring-[#DE0808]/20 focus:border-[#DE0808] outline-none"
+                  className="w-full px-4 py-3 rounded-xl border border-line bg-white text-sm focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Expected Attendees *
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Number of people *
                 </label>
                 <input
                   type="number"
                   min={1}
                   required
-                  value={formData.expected_attendees}
+                  value={formData.expected_attendees || ""}
                   onChange={(e) =>
                     setFormData({
                       ...formData,
                       expected_attendees: Number(e.target.value),
                     })
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:ring-2 focus:ring-[#DE0808]/20 focus:border-[#DE0808] outline-none"
+                  className="w-full px-4 py-3 rounded-xl border border-line bg-white text-sm focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none"
                 />
               </div>
             </div>
           </div>
 
           {/* SECTION 2: Booking Slot Selection */}
-          <div className="bg-slate-50/70 rounded-2xl p-5 border border-slate-200/80 space-y-4">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-md bg-[#DE0808] text-white flex items-center justify-center text-[11px]">
-                2
+          <div className="border-b border-line pb-6 space-y-4">
+            <h3 className="text-base font-bold text-stone-950 flex items-center gap-2">
+              <span className="tabular-nums text-stone-500">
+                2.
               </span>
-              <span>Booking Slot & Room Availability</span>
+              <span>Room and time</span>
               <span className="text-[#DE0808] text-xs">*</span>
             </h3>
 
             {/* Campus Choice */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-2">
-                Select Campus
+              <label className="block text-xs font-medium text-stone-700 mb-2">
+                Select campus
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {getCampusTabs(liveRooms).map((campus) => {
@@ -781,25 +796,26 @@ function BookingFormModalContent({
                           });
                         }
                       }}
-                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                      className={`p-3 rounded-xl border text-left transition-all ${
                         isComingSoon
-                          ? "bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200"
+                          ? "bg-stone-100 text-stone-400 cursor-not-allowed border-stone-200"
                           : isSelected
-                          ? "bg-white border-[#DE0808] ring-2 ring-[#DE0808]/20 cursor-pointer"
-                          : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          ? "bg-brand-soft border-brand-ink ring-1 ring-brand-ink text-brand-ink cursor-pointer"
+                          : "bg-white border-stone-200 text-stone-700 hover:bg-stone-50 cursor-pointer"
                       }`}
                     >
-                      <div className="flex items-center gap-1.5 font-bold text-xs">
-                        <Building2
+                      <div className="flex items-center gap-2 font-medium text-xs">
+                        <BuildingsIcon
                           className={`w-3.5 h-3.5 ${
-                            isSelected ? "text-[#DE0808]" : "text-slate-400"
+                            isSelected ? "text-brand-ink" : "text-stone-400"
                           }`}
+                          aria-hidden="true"
                         />
                         <span className="truncate">{campus.name}</span>
                       </div>
                       {isComingSoon && (
-                        <span className="text-[10px] text-amber-600 font-bold block mt-0.5">
-                          Coming Soon
+                        <span className="text-xs text-amber-600 font-medium block mt-0.5">
+                          Coming soon
                         </span>
                       )}
                     </button>
@@ -810,7 +826,7 @@ function BookingFormModalContent({
 
             {/* Room Choice with Capacity & Status */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-2">
+              <label className="block text-xs font-medium text-stone-700 mb-2">
                 Select Room ({formData.campus})
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -830,23 +846,23 @@ function BookingFormModalContent({
                       }
                       className={`px-3 py-2 rounded-xl border text-left text-xs transition-all ${
                         isMaintenance
-                          ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
+                          ? "bg-stone-100 text-stone-400 border-stone-200 cursor-not-allowed"
                           : isRoomSelected
-                          ? "bg-[#DE0808] text-white border-[#DE0808] shadow-xs cursor-pointer"
-                          : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          ? "bg-brand-soft text-brand-ink border-brand-ink cursor-pointer"
+                          : "bg-white border-stone-200 text-stone-700 hover:bg-stone-50 cursor-pointer"
                       }`}
                     >
-                      <div className="font-bold truncate">{room.name}</div>
+                      <div className="font-medium truncate">{room.name}</div>
                       <div
-                        className={`text-[10px] flex items-center gap-1 mt-0.5 ${
+                        className={`text-xs flex items-center gap-1 mt-0.5 ${
                           isRoomSelected
-                            ? "text-white/85"
+                            ? "text-brand-ink"
                             : tooSmall
-                            ? "text-amber-600 font-bold"
-                            : "text-slate-500"
+                            ? "text-amber-600 font-medium"
+                            : "text-stone-500"
                         }`}
                       >
-                        <Users className="w-3 h-3" />
+                        <UsersIcon className="w-3 h-3" aria-hidden="true" />
                         <span>
                           {isMaintenance
                             ? "Maintenance"
@@ -859,20 +875,20 @@ function BookingFormModalContent({
               </div>
 
               {selectedRoom && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-                  <span className="font-bold text-slate-700">Facilities:</span>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-stone-600">
+                  <span className="font-medium text-stone-700">Facilities:</span>
                   {selectedRoom.has_projector && (
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                    <span className="px-2 py-0.5 rounded-xl bg-white border border-stone-200">
                       Projector
                     </span>
                   )}
                   {selectedRoom.has_ac && (
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200">
-                      Air-Con
+                    <span className="px-2 py-0.5 rounded-xl bg-white border border-stone-200">
+                      Air conditioning
                     </span>
                   )}
                   {selectedRoom.has_whiteboard && (
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                    <span className="px-2 py-0.5 rounded-xl bg-white border border-stone-200">
                       Whiteboard
                     </span>
                   )}
@@ -883,9 +899,9 @@ function BookingFormModalContent({
             {/* Event Date & Time Window */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2">
               <div className="md:col-span-5">
-                <label className="flex items-center gap-1.5 text-xs font-black text-slate-800 uppercase mb-1.5">
-                  <CalendarIcon className="w-3.5 h-3.5 text-[#DE0808]" />
-                  <span>Event Date</span>
+                <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 mb-2">
+                  <CalendarBlankIcon className="w-3.5 h-3.5 text-stone-500" aria-hidden="true" />
+                  <span>Event date</span>
                   <span className="text-[#DE0808]">*</span>
                 </label>
                 <input
@@ -895,20 +911,20 @@ function BookingFormModalContent({
                   onChange={(e) =>
                     setFormData({ ...formData, activity_date: e.target.value })
                   }
-                  className="w-full px-3 py-2.5 rounded-xl border-2 border-red-200 bg-white text-slate-900 font-black text-xs focus:ring-2 focus:ring-[#DE0808]/20 focus:border-[#DE0808] outline-none cursor-pointer [color-scheme:light]"
+                  className="w-full px-3 py-3 rounded-xl border border-line bg-white text-stone-900 font-semibold text-xs focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none cursor-pointer [color-scheme:light]"
                 />
               </div>
 
               <div className="md:col-span-7">
-                <label className="flex items-center gap-1.5 text-xs font-black text-slate-800 uppercase mb-1.5">
-                  <Clock className="w-3.5 h-3.5 text-[#DE0808]" />
-                  <span>Time Window</span>
+                <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 mb-2">
+                  <ClockIcon className="w-3.5 h-3.5 text-stone-500" aria-hidden="true" />
+                  <span>Time</span>
                   <span className="text-[#DE0808]">*</span>
                 </label>
-                <div className="p-2.5 bg-red-50/50 rounded-xl border-2 border-red-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="p-3 rounded-xl border border-line bg-white flex flex-wrap items-center justify-between gap-2">
                   {/* From */}
                   <div className="flex items-center gap-1">
-                    <span className="px-2 py-0.5 rounded bg-[#DE0808] text-white text-[10px] font-black uppercase">
+                    <span className="text-xs font-semibold text-stone-700">
                       From
                     </span>
                     <select
@@ -916,21 +932,21 @@ function BookingFormModalContent({
                       onChange={(e) =>
                         setFormData({ ...formData, start_hour: e.target.value })
                       }
-                      className="px-1.5 py-1 rounded border-2 border-red-200 bg-white text-slate-900 font-black text-xs outline-none"
+                      className="px-2 py-1 rounded border border-line bg-white text-stone-900 font-semibold text-xs"
                     >
                       {["01","02","03","04","05","06","07","08","09","10","11","12"].map((h) => (
                         <option key={h} value={h}>{h}</option>
                       ))}
                     </select>
-                    <span className="font-black text-[#DE0808]">:</span>
+                    <span className="font-semibold text-stone-500">:</span>
                     <select
                       value={formData.start_minute}
                       onChange={(e) =>
                         setFormData({ ...formData, start_minute: e.target.value })
                       }
-                      className="px-1.5 py-1 rounded border-2 border-red-200 bg-white text-slate-900 font-black text-xs outline-none"
+                      className="px-2 py-1 rounded border border-line bg-white text-stone-900 font-semibold text-xs"
                     >
-                      {["00","15","30","45"].map((m) => (
+                      {MINUTE_OPTIONS.map((m) => (
                         <option key={m} value={m}>{m}</option>
                       ))}
                     </select>
@@ -942,18 +958,18 @@ function BookingFormModalContent({
                           start_period: e.target.value as "AM" | "PM",
                         })
                       }
-                      className="px-1.5 py-1 rounded border-2 border-[#DE0808] bg-[#DE0808] text-white font-black text-xs uppercase outline-none"
+                      className="px-2 py-1 rounded border border-brand-ink bg-brand-soft text-brand-ink font-semibold text-xs"
                     >
-                      <option value="AM" className="bg-white text-slate-900">AM</option>
-                      <option value="PM" className="bg-white text-slate-900">PM</option>
+                      <option value="AM" className="bg-white text-stone-900">AM</option>
+                      <option value="PM" className="bg-white text-stone-900">PM</option>
                     </select>
                   </div>
 
-                  <ArrowRight className="w-3.5 h-3.5 text-[#DE0808] hidden sm:block" />
+                  <ArrowRightIcon className="w-3.5 h-3.5 text-stone-400 hidden sm:block" aria-hidden="true" />
 
                   {/* To */}
                   <div className="flex items-center gap-1">
-                    <span className="px-2 py-0.5 rounded bg-[#DE0808] text-white text-[10px] font-black uppercase">
+                    <span className="text-xs font-semibold text-stone-700">
                       To
                     </span>
                     <select
@@ -961,21 +977,21 @@ function BookingFormModalContent({
                       onChange={(e) =>
                         setFormData({ ...formData, end_hour: e.target.value })
                       }
-                      className="px-1.5 py-1 rounded border-2 border-red-200 bg-white text-slate-900 font-black text-xs outline-none"
+                      className="px-2 py-1 rounded border border-line bg-white text-stone-900 font-semibold text-xs"
                     >
                       {["01","02","03","04","05","06","07","08","09","10","11","12"].map((h) => (
                         <option key={h} value={h}>{h}</option>
                       ))}
                     </select>
-                    <span className="font-black text-[#DE0808]">:</span>
+                    <span className="font-semibold text-stone-500">:</span>
                     <select
                       value={formData.end_minute}
                       onChange={(e) =>
                         setFormData({ ...formData, end_minute: e.target.value })
                       }
-                      className="px-1.5 py-1 rounded border-2 border-red-200 bg-white text-slate-900 font-black text-xs outline-none"
+                      className="px-2 py-1 rounded border border-line bg-white text-stone-900 font-semibold text-xs"
                     >
-                      {["00","15","30","45"].map((m) => (
+                      {MINUTE_OPTIONS.map((m) => (
                         <option key={m} value={m}>{m}</option>
                       ))}
                     </select>
@@ -987,10 +1003,10 @@ function BookingFormModalContent({
                           end_period: e.target.value as "AM" | "PM",
                         })
                       }
-                      className="px-1.5 py-1 rounded border-2 border-[#DE0808] bg-[#DE0808] text-white font-black text-xs uppercase outline-none"
+                      className="px-2 py-1 rounded border border-brand-ink bg-brand-soft text-brand-ink font-semibold text-xs"
                     >
-                      <option value="AM" className="bg-white text-slate-900">AM</option>
-                      <option value="PM" className="bg-white text-slate-900">PM</option>
+                      <option value="AM" className="bg-white text-stone-900">AM</option>
+                      <option value="PM" className="bg-white text-stone-900">PM</option>
                     </select>
                   </div>
                 </div>
@@ -999,14 +1015,14 @@ function BookingFormModalContent({
 
             {/* Live Conflict / Availability Banner + Alternative Suggestions */}
             {conflictResult.hasConflict ? (
-              <div className="p-3.5 rounded-xl bg-red-50 border-2 border-red-300 text-red-800 text-xs space-y-2.5">
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-red-600 mt-0.5" />
+              <div className="p-4 rounded-xl border border-red-300 bg-red-50 text-red-900 text-sm space-y-3">
+                <div className="flex items-start gap-3">
+                  <WarningCircleIcon className="w-4 h-4 shrink-0 text-red-600 mt-0.5" aria-hidden="true" />
                   <div>
-                    <div className="font-black text-red-700">
-                      Room Occupied or Invalid Selection
+                    <div className="font-semibold text-red-700">
+                      This room cannot be booked like this
                     </div>
-                    <div className="text-[11px] mt-0.5">
+                    <div className="text-xs mt-0.5">
                       {conflictResult.message}
                     </div>
                   </div>
@@ -1014,21 +1030,25 @@ function BookingFormModalContent({
 
                 {availability && availability.alternative_rooms.length > 0 && (
                   <div className="pt-2 border-t border-red-200/80">
-                    <div className="text-[11px] font-black text-red-800 flex items-center gap-1 mb-1.5">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Available Alternative Rooms in {formData.campus}:</span>
+                    <div className="text-xs font-semibold text-red-800 flex items-center gap-1 mb-2">
+                      <SparkleIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Free rooms at this time:</span>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {availability.alternative_rooms.map((alt) => (
                         <button
                           key={alt.id}
                           type="button"
                           onClick={() =>
-                            setFormData({ ...formData, room_name: alt.name })
+                            setFormData({
+                              ...formData,
+                              campus: alt.campus,
+                              room_name: alt.name,
+                            })
                           }
-                          className="px-2.5 py-1 rounded-lg bg-white border border-red-200 hover:border-[#DE0808] text-slate-800 font-bold text-[11px] transition-colors cursor-pointer"
+                          className="px-3 py-1 rounded-xl bg-white border border-red-200 hover:border-[#DE0808] text-stone-800 font-medium text-xs transition-colors cursor-pointer"
                         >
-                          Switch to {alt.name} (Max {alt.capacity})
+                          Switch to {alt.campus}: {alt.name} (Max {alt.capacity})
                         </button>
                       ))}
                     </div>
@@ -1036,17 +1056,17 @@ function BookingFormModalContent({
                 )}
               </div>
             ) : (
-              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between">
-                <div className="flex items-center gap-2 font-bold">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between">
+                <div className="flex items-center gap-2 font-medium">
+                  <CheckCircleIcon className="w-4 h-4 text-emerald-600" aria-hidden="true" />
                   <span>
                     {checkingAvailability
                       ? `Checking ${formData.room_name} availability...`
-                      : `${formData.room_name} is available for this slot!`}
+                      : `${formData.room_name} is free at this time.`}
                   </span>
                 </div>
-                <span className="text-[11px] font-black text-emerald-700">
-                  {formattedStartTime} - {formattedEndTime}
+                <span className="text-xs font-semibold text-emerald-700">
+                  {formatTimeRange(formattedStartTime, formattedEndTime)}
                 </span>
               </div>
             )}
@@ -1055,20 +1075,20 @@ function BookingFormModalContent({
             {availability &&
               (availability.busy_slots.length > 0 ||
                 availability.pending_slots.length > 0) && (
-                <div className="bg-white rounded-xl p-3 border border-slate-200 text-[11px] space-y-2">
+                <div className="bg-white rounded-xl p-3 border border-stone-200 text-xs space-y-2">
                   {availability.busy_slots.length > 0 && (
                     <div>
-                      <div className="font-black text-slate-700 mb-1">
-                        Occupied Slots in {formData.room_name} on{" "}
-                        {formData.activity_date}:
+                      <div className="font-semibold text-stone-700 mb-1">
+                        Booked times in {formData.room_name} on{" "}
+                        {formatDate(formData.activity_date)}:
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-2">
                         {availability.busy_slots.map((slot) => (
                           <span
                             key={slot.id}
-                            className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold"
+                            className="px-2 py-0.5 rounded-xl bg-stone-100 text-stone-700 font-semibold"
                           >
-                            {slot.start_time} - {slot.end_time} ({slot.title})
+                            {formatTimeRange(slot.start_time, slot.end_time)} ({slot.title})
                           </span>
                         ))}
                       </div>
@@ -1076,14 +1096,13 @@ function BookingFormModalContent({
                   )}
 
                   {availability.pending_slots.length > 0 && (
-                    <div className="flex items-start gap-1.5 text-amber-700 bg-amber-50/80 p-2 rounded-lg border border-amber-200">
-                      <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <div className="flex items-start gap-2 text-amber-700 bg-amber-50/80 p-2 rounded-xl border border-amber-200">
+                      <InfoIcon className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                       <span>
-                        Heads up: {availability.pending_slots.length} pending
-                        request(s) already queued for this room on{" "}
-                        {formData.activity_date} (
+                        Requested and waiting for an answer on{" "}
+                        {formatDate(formData.activity_date)} (
                         {availability.pending_slots
-                          .map((s) => `${s.start_time}-${s.end_time}`)
+                          .map((s) => formatTimeRange(s.start_time, s.end_time))
                           .join(", ")}
                         ).
                       </span>
@@ -1094,23 +1113,23 @@ function BookingFormModalContent({
           </div>
 
           {/* SECTION 3: Budget & Supplier Info */}
-          <div className="bg-slate-50/70 rounded-2xl p-5 border border-slate-200/80 space-y-4">
+          <div className="border-b border-line pb-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <span className="w-5 h-5 rounded-md bg-[#DE0808] text-white flex items-center justify-center text-[11px]">
-                  3
+              <h3 className="text-base font-bold text-stone-950 flex items-center gap-2">
+                <span className="tabular-nums text-stone-500">
+                  3.
                 </span>
-                <span>Budget & Supplier Information</span>
+                <span>Budget and suppliers</span>
               </h3>
               <label className="flex items-center gap-2 cursor-pointer">
-                <span className="text-[11px] font-bold text-slate-500">
+                <span className="text-xs font-medium text-stone-500">
                   {enableBudget ? "Enabled" : "Off"}
                 </span>
                 <input
                   type="checkbox"
                   checked={enableBudget}
                   onChange={(e) => setEnableBudget(e.target.checked)}
-                  className="w-4 h-4 accent-[#DE0808] cursor-pointer"
+                  className="w-4 h-4 accent-stone-900 cursor-pointer"
                 />
               </label>
             </div>
@@ -1119,7 +1138,7 @@ function BookingFormModalContent({
               <div className="space-y-4 pt-1">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
                       Expected Budget (MMK)
                     </label>
                     <input
@@ -1132,12 +1151,12 @@ function BookingFormModalContent({
                           expected_budget: e.target.value,
                         })
                       }
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:ring-2 focus:ring-[#DE0808]/20 focus:border-[#DE0808] outline-none"
+                      className="w-full px-4 py-3 rounded-xl border border-line bg-white text-sm focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Budget Details
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                      Budget details
                     </label>
                     <input
                       type="text"
@@ -1149,7 +1168,7 @@ function BookingFormModalContent({
                           budget_details: e.target.value,
                         })
                       }
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:ring-2 focus:ring-[#DE0808]/20 focus:border-[#DE0808] outline-none"
+                      className="w-full px-4 py-3 rounded-xl border border-line bg-white text-sm focus:ring-1 focus:ring-stone-900 focus:border-stone-900 outline-none"
                     />
                   </div>
                 </div>
@@ -1157,16 +1176,16 @@ function BookingFormModalContent({
                 {/* Multiple Suppliers */}
                 <div className="space-y-2 pt-2">
                   <div className="flex items-center justify-between">
-                    <label className="block text-xs font-bold text-slate-700 uppercase">
+                    <label className="block text-xs font-medium text-stone-700">
                       External Suppliers (Catering, Printing, etc.)
                     </label>
                     <button
                       type="button"
                       onClick={handleAddSupplier}
-                      className="px-2.5 py-1 rounded-lg bg-red-50 text-[#DE0808] hover:bg-red-100 text-xs font-black transition-colors flex items-center gap-1 border border-red-200 cursor-pointer"
+                      className="px-3 py-1 rounded-xl bg-white text-stone-800 hover:bg-stone-100 text-xs font-semibold transition-colors flex items-center gap-1 border border-line cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Supplier</span>
+                      <PlusIcon className="w-3 h-3" aria-hidden="true" />
+                      <span>Add supplier</span>
                     </button>
                   </div>
 
@@ -1174,12 +1193,12 @@ function BookingFormModalContent({
                     <div key={idx} className="flex items-center gap-2">
                       <input
                         type="text"
-                        placeholder="Supplier Name"
+                        placeholder="Supplier name"
                         value={supplier.name}
                         onChange={(e) =>
                           handleSupplierChange(idx, "name", e.target.value)
                         }
-                        className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:border-[#DE0808]"
+                        className="flex-1 px-3 py-2 rounded-xl border border-line bg-white text-sm outline-none focus:border-stone-900"
                       />
                       <input
                         type="text"
@@ -1188,15 +1207,15 @@ function BookingFormModalContent({
                         onChange={(e) =>
                           handleSupplierChange(idx, "phone", e.target.value)
                         }
-                        className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:border-[#DE0808]"
+                        className="flex-1 px-3 py-2 rounded-xl border border-line bg-white text-sm outline-none focus:border-stone-900"
                       />
                       {formData.suppliers.length > 1 && (
                         <button
                           type="button"
                           onClick={() => handleRemoveSupplier(idx)}
-                          className="p-2 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                          className="p-2 text-stone-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition-colors cursor-pointer"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <TrashIcon className="w-4 h-4" aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -1206,36 +1225,36 @@ function BookingFormModalContent({
             )}
           </div>
 
-          {/* SECTION 4: Event Organizer Contact Information */}
-          <div className="bg-slate-50/70 rounded-2xl p-5 border border-slate-200/80 space-y-4">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-md bg-[#DE0808] text-white flex items-center justify-center text-[11px]">
-                4
+          {/* SECTION 4: Organiser contact */}
+          <div className="border-b border-line pb-6 space-y-4">
+            <h3 className="text-base font-bold text-stone-950 flex items-center gap-2">
+              <span className="tabular-nums text-stone-500">
+                4.
               </span>
-              <span>Event Organizer Contact Information</span>
+              <span>Organiser contact</span>
               <span className="text-[#DE0808] text-xs">* Required</span>
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Full Name *
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Full name *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Your Name"
+                  placeholder="Your name"
                   value={formData.organizer_name}
                   onChange={(e) =>
                     setFormData({ ...formData, organizer_name: e.target.value })
                   }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:border-[#DE0808]"
+                  className="w-full px-3 py-2 rounded-xl border border-line bg-white text-sm outline-none focus:border-stone-900"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Club Role *
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Club role *
                 </label>
                 <input
                   type="text"
@@ -1245,13 +1264,13 @@ function BookingFormModalContent({
                   onChange={(e) =>
                     setFormData({ ...formData, organizer_role: e.target.value })
                   }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:border-[#DE0808]"
+                  className="w-full px-3 py-2 rounded-xl border border-line bg-white text-sm outline-none focus:border-stone-900"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Email Address *
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Email *
                 </label>
                 <input
                   type="email"
@@ -1261,13 +1280,13 @@ function BookingFormModalContent({
                   onChange={(e) =>
                     setFormData({ ...formData, organizer_email: e.target.value })
                   }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:border-[#DE0808]"
+                  className="w-full px-3 py-2 rounded-xl border border-line bg-white text-sm outline-none focus:border-stone-900"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Phone Number *
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Phone *
                 </label>
                 <input
                   type="tel"
@@ -1277,30 +1296,30 @@ function BookingFormModalContent({
                   onChange={(e) =>
                     setFormData({ ...formData, organizer_phone: e.target.value })
                   }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:border-[#DE0808]"
+                  className="w-full px-3 py-2 rounded-xl border border-line bg-white text-sm outline-none focus:border-stone-900"
                 />
               </div>
             </div>
           </div>
 
-          {/* SECTION 5: Equipment Requests & Additional Comments */}
-          <div className="bg-slate-50/70 rounded-2xl p-5 border border-slate-200/80 space-y-4">
+          {/* SECTION 5: Equipment and comments */}
+          <div className="border-b border-line pb-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <span className="w-5 h-5 rounded-md bg-[#DE0808] text-white flex items-center justify-center text-[11px]">
-                  5
+              <h3 className="text-base font-bold text-stone-950 flex items-center gap-2">
+                <span className="tabular-nums text-stone-500">
+                  5.
                 </span>
-                <span>Equipment Requests & Additional Comments</span>
+                <span>Equipment and comments</span>
               </h3>
               <label className="flex items-center gap-2 cursor-pointer">
-                <span className="text-[11px] font-bold text-slate-500">
+                <span className="text-xs font-medium text-stone-500">
                   {enableEquipmentNotes ? "Enabled" : "Off"}
                 </span>
                 <input
                   type="checkbox"
                   checked={enableEquipmentNotes}
                   onChange={(e) => setEnableEquipmentNotes(e.target.checked)}
-                  className="w-4 h-4 accent-[#DE0808] cursor-pointer"
+                  className="w-4 h-4 accent-stone-900 cursor-pointer"
                 />
               </label>
             </div>
@@ -1308,9 +1327,9 @@ function BookingFormModalContent({
             {enableEquipmentNotes && (
               <div className="space-y-4 pt-1">
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-2">
-                    <Package className="w-3.5 h-3.5 text-[#DE0808]" />
-                    <span>Select Required Equipment</span>
+                  <label className="flex items-center gap-2 text-xs font-medium text-stone-700 mb-2">
+                    <PackageIcon className="w-3.5 h-3.5 text-stone-500" aria-hidden="true" />
+                    <span>Equipment needed</span>
                   </label>
                   <div className="flex flex-wrap gap-2">
                     {EQUIPMENT_PRESETS.map((item) => {
@@ -1320,10 +1339,10 @@ function BookingFormModalContent({
                           key={item}
                           type="button"
                           onClick={() => handleToggleEquipment(item)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          className={`px-3 py-2 rounded-xl text-xs font-medium border transition-all cursor-pointer ${
                             active
-                              ? "bg-[#DE0808] text-white border-[#DE0808]"
-                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                              ? "bg-brand-soft text-brand-ink border-brand-ink"
+                              : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
                           }`}
                         >
                           {item}
@@ -1335,15 +1354,15 @@ function BookingFormModalContent({
                         key={item}
                         type="button"
                         onClick={() => handleToggleEquipment(item)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-bold border bg-[#DE0808] text-white border-[#DE0808] cursor-pointer flex items-center gap-1"
+                        className="px-3 py-2 rounded-xl text-xs font-medium border bg-brand-soft text-brand-ink border-brand-ink cursor-pointer flex items-center gap-1"
                       >
                         <span>{item}</span>
-                        <X className="w-3 h-3" />
+                        <XIcon className="w-3 h-3" aria-hidden="true" />
                       </button>
                     ))}
                   </div>
 
-                  <div className="flex items-center gap-2 mt-2.5">
+                  <div className="flex items-center gap-2 mt-3">
                     <input
                       type="text"
                       placeholder="Add other equipment (e.g. Tripod, Flipchart)..."
@@ -1355,14 +1374,14 @@ function BookingFormModalContent({
                           handleAddCustomEquipment();
                         }
                       }}
-                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:border-[#DE0808]"
+                      className="flex-1 px-3 py-2 rounded-xl border border-line bg-white text-sm outline-none focus:border-stone-900"
                     />
                     <button
                       type="button"
                       onClick={handleAddCustomEquipment}
-                      className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-black text-slate-700 cursor-pointer flex items-center gap-1"
+                      className="px-3 py-2 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-xs font-semibold text-stone-700 cursor-pointer flex items-center gap-1"
                     >
-                      <Plus className="w-3.5 h-3.5" />
+                      <PlusIcon className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Add</span>
                     </button>
                   </div>
@@ -1378,7 +1397,7 @@ function BookingFormModalContent({
                       additional_requests: e.target.value,
                     })
                   }
-                  className="w-full p-3 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:border-[#DE0808]"
+                  className="w-full p-3 rounded-xl border border-line bg-white text-sm outline-none focus:border-stone-900"
                 />
               </div>
             )}
@@ -1386,35 +1405,35 @@ function BookingFormModalContent({
 
           {/* Submit Error Alert */}
           {submitError && (
-            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-start gap-2">
+              <WarningCircleIcon className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>{submitError}</span>
             </div>
           )}
 
           {/* Modal Actions */}
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-stone-100 flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              className="px-6 py-3 rounded-xl border border-stone-200 text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting || conflictResult.hasConflict}
-              className="px-6 py-2.5 rounded-xl bg-[#DE0808] hover:bg-[#C20707] text-white text-xs font-black shadow-xs transition-colors flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              className="px-6 py-3 rounded-full bg-[#DE0808] hover:bg-[#C20707] text-white text-xs font-semibold transition-colors flex items-center gap-2 disabled:opacity-50 cursor-pointer"
             >
-              <Send className="w-4 h-4" />
+              <PaperPlaneTiltIcon className="w-4 h-4" aria-hidden="true" />
               <span>
                 {submitting
                   ? isEditing
                     ? "Saving..."
                     : "Submitting..."
                   : isEditing
-                  ? "Save Changes"
-                  : "Submit Proposal"}
+                  ? "Save changes"
+                  : "Send request"}
               </span>
             </button>
           </div>

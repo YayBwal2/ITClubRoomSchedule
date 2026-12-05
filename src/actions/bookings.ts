@@ -22,11 +22,14 @@ import {
   writeAuditLogInTransaction,
 } from "@/lib/firebase/overlap";
 import { isRateLimited } from "@/lib/rate-limit";
+import { classesOnDate } from "@/lib/class-dates";
+import { getRooms } from "@/actions/rooms";
 import {
   ActivityProposal,
   Booking,
   ClassSchedule,
   DayOfWeek,
+  DaySchedule,
   Room,
   RoomAvailabilityResult,
   RoomBusySlot,
@@ -232,23 +235,14 @@ async function findAlternativeRooms(
   }
 ): Promise<Room[]> {
   const [roomsSnap, proposalsSnap, schedulesSnap] = await Promise.all([
-    db
-      .collection(COLLECTIONS.ROOMS)
-      .where("campus", "==", params.campus)
-      .where("status", "==", "active")
-      .orderBy("name", "asc")
-      .get(),
+    db.collection(COLLECTIONS.ROOMS).where("status", "==", "active").get(),
     db
       .collection(COLLECTIONS.ACTIVITY_PROPOSALS)
-      .where("campus", "==", params.campus)
       .where("activity_date", "==", params.activityDate)
-      .where("status", "==", "approved")
       .get(),
     db
       .collection(COLLECTIONS.CLASS_SCHEDULES)
-      .where("campus", "==", params.campus)
       .where("day_of_week", "==", params.dayOfWeek)
-      .orderBy("start_minutes", "asc")
       .get(),
   ]);
 
@@ -256,16 +250,17 @@ async function findAlternativeRooms(
 
   for (const doc of proposalsSnap.docs) {
     const p = doc.data() as ActivityProposal;
+    if (p.status !== "approved" && p.status !== "pending") continue;
     const { start: pStart, end: pEnd } = getTimeWindow(p);
     if (hasTimeOverlap(params.startMinutes, params.endMinutes, pStart, pEnd)) {
       busyRoomIds.add(p.room_id);
     }
   }
 
-  for (const doc of schedulesSnap.docs) {
-    const s = doc.data() as ClassSchedule;
-    if (s.status === "cancelled") continue;
-    if (s.date && s.date !== params.activityDate) continue;
+  const classes = schedulesSnap.docs.map(
+    (doc) => ({ ...(doc.data() as ClassSchedule), id: doc.id })
+  );
+  for (const s of classesOnDate(classes, params.activityDate)) {
     const { start: sStart, end: sEnd } = getTimeWindow(s);
     if (hasTimeOverlap(params.startMinutes, params.endMinutes, sStart, sEnd)) {
       busyRoomIds.add(s.room_id);
@@ -280,7 +275,13 @@ async function findAlternativeRooms(
         room.capacity >= params.minCapacity &&
         !busyRoomIds.has(room.id)
     )
-    .slice(0, 4);
+    .sort(
+      (a, b) =>
+        Number(a.campus !== params.campus) - Number(b.campus !== params.campus) ||
+        a.campus.localeCompare(b.campus) ||
+        a.name.localeCompare(b.name)
+    )
+    .slice(0, 6);
 }
 
 /**
@@ -307,6 +308,36 @@ function toPublicProposal(p: ActivityProposal): ActivityProposal {
     coordinator_name: "",
     description: "",
     expected_attendees: 0,
+  };
+}
+
+/** On the schedule, someone else's booking is only "Unavailable" or "Requested". */
+function toBusyProposal(p: ActivityProposal): ActivityProposal {
+  return {
+    ...toPublicProposal(p),
+    title: p.status === "pending" ? "Requested" : "Unavailable",
+    club_name: "",
+  };
+}
+
+/** A class as a coordinator sees it: when and where, nothing else. */
+function toBusyClass(c: ClassSchedule): ClassSchedule {
+  return {
+    id: c.id,
+    campus: c.campus,
+    room_id: c.room_id,
+    room_name: c.room_name,
+    day_of_week: c.day_of_week,
+    ...(c.date ? { date: c.date } : {}),
+    start_time: c.start_time,
+    end_time: c.end_time,
+    start_minutes: c.start_minutes,
+    end_minutes: c.end_minutes,
+    status: c.status,
+    course_code: "",
+    course_title: "Unavailable",
+    lecturer_name: "",
+    batch: "",
   };
 }
 
@@ -370,6 +401,86 @@ export async function getActivityProposals(): Promise<{
 }
 
 /**
+ * Classes and activities on one date, for the calendar and booking form. Reads
+ * only that day's records. Admin/SSE see every pending and approved activity;
+ * Coordinators see approved ones (public fields for others') and their own
+ * pending requests.
+ */
+export async function getDaySchedule(
+  date: string
+): Promise<{ data: DaySchedule | null; error: string | null }> {
+  try {
+    const auth = await requireActor();
+    if (!auth.ok) return { data: null, error: auth.error };
+
+    const dayOfWeek = isCalendarDate(date) ? getDayOfWeekFromDate(date) : null;
+    if (!dayOfWeek) {
+      return { data: null, error: "Please provide a valid date (YYYY-MM-DD)." };
+    }
+
+    const { actor, db } = auth;
+    const schedules = db.collection(COLLECTIONS.CLASS_SCHEDULES);
+    const [weeklySnap, datedSnap, proposalSnap] = await Promise.all([
+      schedules.where("day_of_week", "==", dayOfWeek).get(),
+      schedules.where("date", "==", date).get(),
+      db
+        .collection(COLLECTIONS.ACTIVITY_PROPOSALS)
+        .where("activity_date", "==", date)
+        .get(),
+    ]);
+
+    // A date-specific class can match both queries, so de-duplicate by id.
+    const classes = new Map(
+      [...weeklySnap.docs, ...datedSnap.docs].map((doc) => [
+        doc.id,
+        { ...(doc.data() as ClassSchedule), id: doc.id },
+      ])
+    );
+
+    const isStaff = hasRequiredRole(actor.role, ["admin", "sse"]);
+    const proposals: ActivityProposal[] = [];
+    for (const doc of proposalSnap.docs) {
+      const p = { ...doc.data(), id: doc.id } as ActivityProposal;
+      const full = isStaff || p.coordinator_id === actor.uid;
+      // A waiting request holds its slot, so everyone must see that it is taken.
+      if (p.status === "approved" || p.status === "pending") {
+        proposals.push(full ? p : toBusyProposal(p));
+      }
+    }
+
+    const meeting = classesOnDate([...classes.values()], date);
+    return {
+      data: {
+        classes: isStaff ? meeting : meeting.map(toBusyClass),
+        proposals,
+      },
+      error: null,
+    };
+  } catch (err) {
+    return {
+      data: null,
+      error: errorMessage(err, "Failed to load the day's schedule"),
+    };
+  }
+}
+
+/**
+ * Everything the calendar shows for one date. The browser sends Server Actions
+ * one at a time, so one request that reads in parallel is much quicker than two.
+ * Each of the reads below checks the caller itself.
+ */
+export async function getScheduleBoard(date: string): Promise<{
+  data: { rooms: Room[]; day: DaySchedule } | null;
+  error: string | null;
+}> {
+  const [rooms, day] = await Promise.all([getRooms(), getDaySchedule(date)]);
+  if (!rooms.data || !day.data) {
+    return { data: null, error: rooms.error || day.error };
+  }
+  return { data: { rooms: rooms.data, day: day.data }, error: null };
+}
+
+/**
  * Fetch only proposals submitted by the currently signed-in coordinator (or admin).
  */
 export async function getMyActivityProposals(): Promise<{
@@ -415,7 +526,7 @@ export async function createActivityProposal(
       "Forbidden: SSE accounts have view-only access and cannot submit proposals."
     );
     if (!auth.ok) return { success: false, error: auth.error };
-    if (isRateLimited(`proposal:${auth.actor.uid}`, 20, 60_000)) {
+    if (await isRateLimited(auth.db, `proposal:${auth.actor.uid}`, 20, 60_000)) {
       return { success: false, error: TOO_MANY_REQUESTS };
     }
 
@@ -436,6 +547,8 @@ export async function createActivityProposal(
         activityDate: fields.activity_date,
         startMinutes: fields.start_minutes,
         endMinutes: fields.end_minutes,
+        holdPending: true,
+        discreet: actor.role === "coordinator",
       });
       assertRoomCapacity(room, fields.expected_attendees);
 
@@ -493,7 +606,7 @@ export async function updateActivityProposal(
       "Forbidden: SSE accounts have view-only access and cannot edit proposals."
     );
     if (!auth.ok) return { success: false, error: auth.error };
-    if (isRateLimited(`proposal:${auth.actor.uid}`, 20, 60_000)) {
+    if (await isRateLimited(auth.db, `proposal:${auth.actor.uid}`, 20, 60_000)) {
       return { success: false, error: TOO_MANY_REQUESTS };
     }
 
@@ -530,6 +643,13 @@ export async function updateActivityProposal(
         startMinutes: fields.start_minutes,
         endMinutes: fields.end_minutes,
         excludeProposalId: proposalId,
+        // Only a move needs a free slot: editing the details must still work.
+        holdPending:
+          existing.room_id !== fields.room_id ||
+          existing.activity_date !== fields.activity_date ||
+          parseTimeToMinutes(existing.start_time) !== fields.start_minutes ||
+          parseTimeToMinutes(existing.end_time) !== fields.end_minutes,
+        discreet: actor.role === "coordinator",
       });
       assertRoomCapacity(room, fields.expected_attendees);
 
@@ -591,7 +711,7 @@ export async function cancelActivityProposal(
       "Forbidden: SSE accounts have view-only access and cannot cancel proposals."
     );
     if (!auth.ok) return { success: false, error: auth.error };
-    if (isRateLimited(`proposal:${auth.actor.uid}`, 20, 60_000)) {
+    if (await isRateLimited(auth.db, `proposal:${auth.actor.uid}`, 20, 60_000)) {
       return { success: false, error: TOO_MANY_REQUESTS };
     }
 
@@ -719,30 +839,29 @@ export async function checkRoomAvailability(input: {
           .collection(COLLECTIONS.CLASS_SCHEDULES)
           .where("room_id", "==", room.id)
           .where("day_of_week", "==", dayOfWeek)
-          .where("status", "==", "active")
-          .orderBy("start_minutes", "asc")
           .get(),
         db
           .collection(COLLECTIONS.CLASS_SCHEDULES)
           .where("room_id", "==", room.id)
           .where("date", "==", input.activity_date)
-          .where("status", "==", "active")
           .get(),
       ]);
 
     const busySlots: RoomBusySlot[] = [];
-    const seenScheduleIds = new Set<string>();
+    // A one-off class can match both queries, so de-duplicate by id.
+    const roomClasses = new Map(
+      [...dayScheduleSnap.docs, ...dateScheduleSnap.docs].map((doc) => [
+        doc.id,
+        { ...(doc.data() as ClassSchedule), id: doc.id },
+      ])
+    );
 
-    for (const doc of [...dayScheduleSnap.docs, ...dateScheduleSnap.docs]) {
-      if (seenScheduleIds.has(doc.id)) continue;
-      seenScheduleIds.add(doc.id);
-      const s = doc.data() as ClassSchedule;
-      if (s.date && s.date !== input.activity_date) continue;
+    for (const s of classesOnDate([...roomClasses.values()], input.activity_date)) {
       const { start: sStart, end: sEnd } = getTimeWindow(s);
       if (sStart < 0 || sEnd <= sStart) continue;
 
       busySlots.push({
-        id: doc.id,
+        id: s.id,
         source: "class_schedule",
         title: s.course_title,
         subtitle: `${s.batch} • ${s.lecturer_name}`,
@@ -791,6 +910,13 @@ export async function checkRoomAvailability(input: {
       })
       .filter((slot) => slot.start_minutes >= 0 && slot.end_minutes > slot.start_minutes);
 
+    // Saving a request again in its own slot is allowed.
+    const own = pendingSnap.docs.find((doc) => doc.id === input.exclude_proposal_id);
+    const ownTimes = own && getTimeWindow(own.data() as ActivityProposal);
+    const keepsSlot =
+      ownTimes?.start === startMinutes && ownTimes?.end === endMinutes;
+    const isStaff = hasRequiredRole(auth.actor.role, ["admin", "sse"]);
+
     let conflictReason: string | null = null;
     if (room.status !== "active") {
       conflictReason = `Room "${room.name}" is currently under maintenance.`;
@@ -803,11 +929,18 @@ export async function checkRoomAvailability(input: {
       const hit = busySlots.find((slot) =>
         hasTimeOverlap(startMinutes, endMinutes, slot.start_minutes, slot.end_minutes)
       );
-      if (hit) {
+      const requested = pendingSlots.some((slot) =>
+        hasTimeOverlap(startMinutes, endMinutes, slot.start_minutes, slot.end_minutes)
+      );
+      if (hit && !isStaff) {
+        conflictReason = `Room "${room.name}" is unavailable from ${hit.start_time} - ${hit.end_time}.`;
+      } else if (hit) {
         conflictReason =
           hit.source === "class_schedule"
             ? `Room "${room.name}" has a scheduled class "${hit.title}" (${hit.subtitle}) from ${hit.start_time} - ${hit.end_time}.`
             : `Room "${room.name}" is already booked for "${hit.title}" (${hit.subtitle}) from ${hit.start_time} - ${hit.end_time}.`;
+      } else if (requested && !keepsSlot) {
+        conflictReason = `Room "${room.name}" has already been requested for that time and is waiting for an answer.`;
       }
     }
 
@@ -830,8 +963,12 @@ export async function checkRoomAvailability(input: {
         activity_date: input.activity_date,
         is_available: isAvailable,
         conflict_reason: conflictReason,
-        busy_slots: busySlots,
-        pending_slots: pendingSlots,
+        busy_slots: isStaff
+          ? busySlots
+          : busySlots.map((slot) => ({ ...slot, title: "Unavailable", subtitle: "" })),
+        pending_slots: isStaff
+          ? pendingSlots
+          : pendingSlots.map((slot) => ({ ...slot, title: "Requested", subtitle: "" })),
         alternative_rooms: alternativeRooms,
       },
       error: null,

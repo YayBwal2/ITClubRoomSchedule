@@ -2,8 +2,13 @@
 
 import { useState } from "react";
 import { grantUserAccess } from "@/actions/admin";
-import { adminUpdateUserRole, getProfiles } from "@/actions/profiles";
-import { Profile, UserRole } from "@/types/database";
+import {
+  adminSetSseDuties,
+  adminUpdateUserRole,
+  getProfiles,
+} from "@/actions/profiles";
+import { SSE_DUTIES } from "@/lib/permissions";
+import { Profile, SseDuty, UserRole } from "@/types/database";
 import {
   DataState,
   Field,
@@ -18,10 +23,11 @@ import {
   useCurrentUser,
   useServerData,
 } from "@/components/manage/shared";
+import { badge } from "@/lib/ui";
 
 const ROLES: { value: UserRole; label: string }[] = [
   { value: "coordinator", label: "Coordinator" },
-  { value: "sse", label: "SSE (view only)" },
+  { value: "sse", label: "SSE" },
   { value: "admin", label: "Admin" },
 ];
 
@@ -55,6 +61,14 @@ export default function UsersManager() {
     );
   };
 
+  const toggleDuty = (profile: Profile, duty: SseDuty, on: boolean) => {
+    const duties = (profile.sse_duties ?? []).filter((d) => d !== duty);
+    void run(
+      () => adminSetSseDuties(profile.id, on ? [...duties, duty] : duties),
+      () => `${profile.full_name}'s duties were saved.`
+    );
+  };
+
   const toggleActive = (profile: Profile) => {
     const activate = profile.is_active === false;
     if (!activate && !window.confirm(`Deactivate ${profile.full_name}? They will lose access.`)) return;
@@ -66,14 +80,14 @@ export default function UsersManager() {
 
   return (
     <ManageShell
-      title="Users & Access"
+      title="Users and access"
       description="Who can sign in, and what they can do."
       notice={notice}
     >
       {isAdmin && (
-        <form onSubmit={handleGrant} className={`${cardClass} p-5 space-y-3`}>
-          <h2 className="font-black text-slate-900">Add a user</h2>
-          <p className="text-xs text-slate-500">
+        <form onSubmit={handleGrant} className={`${cardClass} p-6 space-y-3`}>
+          <h2 className="font-semibold text-stone-900">Add a user</h2>
+          <p className="text-xs text-stone-500">
             First create the sign-in account in Firebase Authentication, then grant it access here.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -118,14 +132,14 @@ export default function UsersManager() {
             </Field>
           </div>
           <button type="submit" disabled={busy} className={primaryButton}>
-            {busy ? "Saving..." : "Grant Access"}
+            {busy ? "Saving..." : "Grant access"}
           </button>
         </form>
       )}
 
       <div className={`${cardClass} overflow-x-auto`}>
-        <table className="w-full text-xs">
-          <thead className="bg-slate-50 text-slate-500 uppercase">
+        <table className="stack-table w-full text-sm">
+          <thead className="border-b border-line text-stone-700">
             <tr>
               <th className={headCell}>User</th>
               <th className={headCell}>Club</th>
@@ -134,21 +148,21 @@ export default function UsersManager() {
               {isAdmin && <th className={headCell}>Actions</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-stone-200">
             {profiles.data?.map((profile) => {
               const active = profile.is_active !== false;
               const self = profile.id === user?.id;
               return (
                 <tr key={profile.id}>
                   <td className={cell}>
-                    <div className="font-black text-slate-900">
+                    <div className="font-semibold text-stone-900">
                       {profile.full_name}
                       {self ? " (you)" : ""}
                     </div>
-                    <div className="text-slate-500">{profile.email}</div>
+                    <div className="text-stone-500">{profile.email}</div>
                   </td>
-                  <td className={cell}>{profile.club_name || "-"}</td>
-                  <td className={cell}>
+                  <td data-label="Club" className={cell}>{profile.club_name || "-"}</td>
+                  <td data-label="Role" className={cell}>
                     {isAdmin ? (
                       <select
                         aria-label={`Role for ${profile.full_name}`}
@@ -166,9 +180,30 @@ export default function UsersManager() {
                     ) : (
                       ROLES.find((r) => r.value === profile.role)?.label
                     )}
+                    {profile.role === "sse" && (
+                      <fieldset className="mt-2 space-y-1">
+                        <legend className="sr-only">Duties for {profile.full_name}</legend>
+                        {SSE_DUTIES.map((duty) => (
+                          <label key={duty.value} className="flex items-center gap-2 font-medium text-stone-700">
+                            <input
+                              type="checkbox"
+                              disabled={!isAdmin || busy}
+                              checked={Boolean(profile.sse_duties?.includes(duty.value))}
+                              onChange={(e) => toggleDuty(profile, duty.value, e.target.checked)}
+                            />
+                            {duty.label}
+                          </label>
+                        ))}
+                        {!profile.sse_duties?.length && (
+                          <p className="text-stone-500">View only</p>
+                        )}
+                      </fieldset>
+                    )}
                   </td>
-                  <td className={`${cell} font-black ${active ? "text-emerald-700" : "text-rose-700"}`}>
-                    {active ? "Active" : "Deactivated"}
+                  <td data-label="Status" className={cell}>
+                    <span className={badge(active ? "mint" : "rose")}>
+                      {active ? "Active" : "Deactivated"}
+                    </span>
                   </td>
                   {isAdmin && (
                     <td className={cell}>

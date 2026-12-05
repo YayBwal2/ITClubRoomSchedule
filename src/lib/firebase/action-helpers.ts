@@ -5,6 +5,7 @@ import {
   getFirebaseAdmin,
 } from "@/lib/firebase/admin";
 import { hasRequiredRole } from "@/lib/firebase/overlap";
+import { canEditTimetable, canReviewRequests } from "@/lib/permissions";
 import { ActivityProposal, Booking, UserRole } from "@/types/database";
 
 export type ActorCheckResult =
@@ -29,6 +30,28 @@ export async function requireActor(
 
   const { db } = getFirebaseAdmin();
   return { ok: true, actor, db };
+}
+
+async function requireAbility(
+  allowed: typeof canReviewRequests,
+  forbiddenMessage: string
+): Promise<ActorCheckResult> {
+  const auth = await requireActor();
+  if (!auth.ok) return auth;
+  const { role, profile } = auth.actor;
+  return allowed({ role, sse_duties: profile.sse_duties })
+    ? auth
+    : { ok: false, error: forbiddenMessage };
+}
+
+/** Admin, or an SSE whose duty is club requests. */
+export async function requireReviewer(forbiddenMessage: string) {
+  return requireAbility(canReviewRequests, forbiddenMessage);
+}
+
+/** Admin, or an SSE whose duty is the class timetable. */
+export async function requireTimetableEditor(forbiddenMessage: string) {
+  return requireAbility(canEditTimetable, forbiddenMessage);
 }
 
 /**

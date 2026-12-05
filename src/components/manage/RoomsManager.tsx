@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/format";
 import { useState } from "react";
 import {
   createRoom,
@@ -23,6 +24,7 @@ import {
   useCurrentUser,
   useServerData,
 } from "@/components/manage/shared";
+import { badge } from "@/lib/ui";
 
 const EMPTY_FORM = {
   name: "",
@@ -115,19 +117,19 @@ export default function RoomsManager() {
 
   return (
     <ManageShell
-      title="Room Management"
+      title="Rooms"
       description="Classrooms and facilities across all campuses."
       notice={notice}
     >
       {isAdmin && !editing && (
         <button type="button" onClick={() => openForm("new")} className={primaryButton}>
-          Add Room
+          Add room
         </button>
       )}
 
       {isAdmin && editing && (
-        <form onSubmit={handleSubmit} className={`${cardClass} p-5 space-y-4`}>
-          <h2 className="font-black text-slate-900">
+        <form onSubmit={handleSubmit} className={`${cardClass} p-6 space-y-4`}>
+          <h2 className="font-semibold text-stone-900">
             {editing === "new" ? "New room" : `Edit ${editing.name}`}
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -187,9 +189,9 @@ export default function RoomsManager() {
               />
             </Field>
           </div>
-          <div className="flex flex-wrap gap-4 text-xs font-bold text-slate-700">
+          <div className="flex flex-wrap gap-4 text-xs font-medium text-stone-700">
             {FACILITIES.map(({ key, label }) => (
-              <label key={key} className="flex items-center gap-1.5">
+              <label key={key} className="flex items-center gap-2">
                 <input
                   type="checkbox"
                   checked={form[key]}
@@ -201,7 +203,7 @@ export default function RoomsManager() {
           </div>
           <div className="flex gap-2">
             <button type="submit" disabled={busy} className={primaryButton}>
-              {busy ? "Saving..." : "Save Room"}
+              {busy ? "Saving..." : "Save room"}
             </button>
             <button type="button" onClick={() => setEditing(null)} className={secondaryButton}>
               Close
@@ -211,8 +213,8 @@ export default function RoomsManager() {
       )}
 
       <div className={`${cardClass} overflow-x-auto`}>
-        <table className="w-full text-xs">
-          <thead className="bg-slate-50 text-slate-500 uppercase">
+        <table className="stack-table w-full text-sm">
+          <thead className="border-b border-line text-stone-700">
             <tr>
               <th className={headCell}>Room</th>
               <th className={headCell}>Location</th>
@@ -222,32 +224,30 @@ export default function RoomsManager() {
               {isAdmin && <th className={headCell}>Actions</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-stone-200">
             {rooms.data?.map((room) => (
               <tr key={room.id}>
-                <td className={`${cell} font-black text-slate-900`}>{room.name}</td>
-                <td className={cell}>
+                <td className={`${cell} font-semibold text-stone-900`}>{room.name}</td>
+                <td data-label="Location" className={cell}>
                   {room.campus}
-                  <div className="text-slate-400">
+                  <div className="text-stone-400">
                     {room.building}, floor {room.floor}
                   </div>
                 </td>
-                <td className={cell}>{room.capacity}</td>
-                <td className={cell}>
+                <td data-label="Capacity" className={cell}>{room.capacity}</td>
+                <td data-label="Facilities" className={cell}>
                   {FACILITIES.filter(({ key }) => room[key])
                     .map(({ label }) => label)
                     .join(", ") || "None"}
                 </td>
-                <td
-                  className={`${cell} font-black ${
-                    room.status === "active" ? "text-emerald-700" : "text-amber-700"
-                  }`}
-                >
-                  {room.status === "active" ? "Active" : "Maintenance"}
+                <td data-label="Status" className={cell}>
+                  <span className={badge(room.status === "active" ? "mint" : "butter")}>
+                    {room.status === "active" ? "Active" : "Maintenance"}
+                  </span>
                 </td>
                 {isAdmin && (
                   <td className={cell}>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       <button type="button" disabled={busy} onClick={() => openForm(room)} className={secondaryButton}>
                         Edit
                       </button>
@@ -282,6 +282,6 @@ function describeUpdate(
 ): string {
   const saved = `Room "${name}" was updated.`;
   if (affected.length === 0) return saved;
-  const list = affected.map((p) => `${p.title} (${p.activity_date})`).join(", ");
+  const list = affected.map((p) => `${p.title} (${formatDate(p.activity_date)})`).join(", ");
   return `${saved} These upcoming bookings no longer fit and were not cancelled: ${list}.`;
 }

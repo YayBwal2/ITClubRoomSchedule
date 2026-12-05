@@ -8,7 +8,8 @@ import {
 import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import { writeAuditLogInTransaction } from "@/lib/firebase/overlap";
 import { isRateLimited } from "@/lib/rate-limit";
-import { Profile, UserRole } from "@/types/database";
+import { SSE_DUTIES } from "@/lib/permissions";
+import { Profile, SseDuty, UserRole } from "@/types/database";
 
 const USER_ROLES: readonly UserRole[] = ["coordinator", "sse", "admin"];
 
@@ -66,7 +67,7 @@ export async function updateOwnProfile(payload: {
   try {
     const auth = await requireActor();
     if (!auth.ok) return { success: false, error: auth.error };
-    if (isRateLimited(`profile:${auth.actor.uid}`, 20, 60_000)) {
+    if (await isRateLimited(auth.db, `profile:${auth.actor.uid}`, 20, 60_000)) {
       return {
         success: false,
         error: "Too many requests. Please wait a minute and try again.",
@@ -155,6 +156,8 @@ export async function adminUpdateUserRole(
 
       tx.update(targetRef, {
         role,
+        // Duties belong to the SSE role and do not come back with it later.
+        ...(role === "sse" ? {} : { sse_duties: [] }),
         ...(isActive === undefined ? {} : { is_active: isActive }),
         ...buildAuditUpdateFields(actor.uid),
       });
@@ -174,5 +177,54 @@ export async function adminUpdateUserRole(
     return { success: true, error: null };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Failed to update user role") };
+  }
+}
+
+/** Choose what an SSE may change. An empty list makes the account view-only. */
+export async function adminSetSseDuties(
+  targetUserId: string,
+  duties: SseDuty[]
+): Promise<{ success: boolean; error: string | null }> {
+  try {
+    const auth = await requireActor(
+      ["admin"],
+      "Forbidden: Only Admins can change SSE duties."
+    );
+    if (!auth.ok) return { success: false, error: auth.error };
+
+    const { actor, db } = auth;
+    if (!isDocumentId(targetUserId)) {
+      return { success: false, error: "Invalid user ID." };
+    }
+    const known = SSE_DUTIES.map((duty) => duty.value);
+    if (!Array.isArray(duties) || duties.some((d) => !known.includes(d))) {
+      return { success: false, error: "Please choose valid SSE duties." };
+    }
+    const next = known.filter((duty) => duties.includes(duty));
+    const targetRef = db.collection(COLLECTIONS.PROFILES).doc(targetUserId);
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(targetRef);
+      if (!snap.exists) throw new Error("Target profile not found.");
+      if ((snap.data() as Profile).role !== "sse") {
+        throw new Error("Only SSE accounts have duties.");
+      }
+      tx.update(targetRef, {
+        sse_duties: next,
+        ...buildAuditUpdateFields(actor.uid),
+      });
+      writeAuditLogInTransaction(tx, db, {
+        collection: "profiles",
+        document_id: targetUserId,
+        action: "update",
+        actor_id: actor.uid,
+        actor_role: actor.role,
+        details: { sse_duties: next },
+      });
+    });
+
+    return { success: true, error: null };
+  } catch (err) {
+    return { success: false, error: errorMessage(err, "Failed to change duties") };
   }
 }

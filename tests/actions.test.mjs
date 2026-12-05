@@ -118,16 +118,16 @@ test("schedule input validation", async () => {
 const submit = (o = {}) => B.createActivityProposal({ title: "Probe", club_name: "Club", description: "probe", expected_attendees: 5, room_id: "r1", activity_date: FUT, start_time: "09:00", end_time: "17:00", ...o });
 const booked = () => col("activity_proposals").set("p0", prop({ status: "approved", start_time: "09:00", end_time: "17:00", start_minutes: 540, end_minutes: 1020 }));
 const hidden = { start_minutes: 0, end_minutes: 1 };
-test("submit ignores hidden minutes", async () => { booked(); as("coordinator"); fails(await submit(hidden), /already booked/);
+test("submit ignores hidden minutes", async () => { booked(); as("coordinator"); fails(await submit(hidden), /unavailable/);
   const r = await submit({ room_id: "r2", ...hidden }); ok(r); assert.equal(r.data.start_minutes, 540); assert.equal(r.data.end_minutes, 1020); });
 test("edit ignores hidden minutes", async () => { booked(); as("coordinator"); col("activity_proposals").set("p1", prop({ coordinator_id: "u-coordinator" }));
-  fails(await B.updateActivityProposal("p1", { title: "Probe", club_name: "Club", description: "probe", expected_attendees: 5, room_id: "r1", activity_date: FUT, start_time: "09:00", end_time: "17:00", ...hidden }), /already booked/); });
+  fails(await B.updateActivityProposal("p1", { title: "Probe", club_name: "Club", description: "probe", expected_attendees: 5, room_id: "r1", activity_date: FUT, start_time: "09:00", end_time: "17:00", ...hidden }), /unavailable/); });
 test("approval ignores hidden minutes on direct write", async () => { booked(); col("activity_proposals").set("p1", prop({ start_time: "09:00", end_time: "17:00", ...hidden }));
   fails(await A.reviewActivityProposal("p1", "approved"), /already booked/); assert.equal(get("activity_proposals", "p1").status, "pending"); });
 test("approval heals minutes", async () => { col("activity_proposals").set("p1", prop({ start_time: "09:00", end_time: "10:00", ...hidden }));
   ok(await A.reviewActivityProposal("p1", "approved")); assert.equal(get("activity_proposals", "p1").start_minutes, 540); assert.equal(get("activity_proposals", "p1").end_minutes, 600); });
 test("already saved hidden record still blocks", async () => { col("activity_proposals").set("p0", prop({ status: "approved", start_time: "09:00", end_time: "17:00", ...hidden }));
-  as("coordinator"); fails(await submit(), /already booked/); fails(await S.createClassSchedule(input()), /Forbidden/); as("admin"); fails(await S.createClassSchedule(input()), /already booked/);
+  as("coordinator"); fails(await submit(), /unavailable/); fails(await S.createClassSchedule(input()), /Forbidden/); as("admin"); fails(await S.createClassSchedule(input()), /already booked/);
   const a = await B.checkRoomAvailability({ room_id: "r1", activity_date: FUT, start_time: "09:00", end_time: "10:00" }); assert.equal(a.data.is_available, false); });
 test("approval refuses bad times, dates, rooms", async () => {
   for (const [bad, re] of [[{ start_time: "late" }, /invalid time/], [{ start_time: 900 }, /invalid time/], [{ start_time: "12:00", end_time: "09:00" }, /invalid time/],
@@ -136,7 +136,7 @@ test("approval refuses bad times, dates, rooms", async () => {
     fails(await A.reviewActivityProposal("p1", "approved"), re); assert.equal(get("activity_proposals", "p1").status, "pending"); }
   ok(await A.reviewActivityProposal("p1", "rejected", "bad data")); });
 test("submit refuses padded or impossible date", async () => { as("coordinator"); fails(await submit({ activity_date: "2099-02-31" }), /valid activity date/); });
-test("legacy createBooking", async () => { as("coordinator"); const r = await B.createBooking({ room_id: "r1", title: "Legacy", start_time: "2099-03-02T09:00:00Z", end_time: "2099-03-02T10:00:00Z" }); ok(r); });
+test("legacy createBooking", async () => { as("coordinator"); const r = await B.createBooking({ room_id: "r1", title: "Legacy", start_time: "2099-03-02T14:00:00Z", end_time: "2099-03-02T15:00:00Z" }); ok(r); });
 
 test("coordinators get only public fields of others' events", async () => {
   col("activity_proposals").set("other", prop({ status: "approved", coordinator_id: "x", organizer_phone: "1", organizer_email: "o@example.test", expected_budget: "1", suppliers: [{ name: "s", phone: "1" }] }));

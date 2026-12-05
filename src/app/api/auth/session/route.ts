@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getFirebaseAdmin, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
 import { COLLECTIONS } from "@/lib/firebase/collections";
-import { isRateLimited } from "@/lib/rate-limit";
+import { isRateLimited, isRateLimitedLocally } from "@/lib/rate-limit";
 import { Profile } from "@/types/database";
 
 const SESSION_COOKIE_NAME = "cfss_session";
 const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
 // A session may only be created straight after the password was entered.
 const MAX_SIGN_IN_AGE_SECONDS = 5 * 60;
+const TOO_MANY_SIGN_INS = "Too many sign-in attempts. Please wait a minute.";
 
 /** Browsers send Origin on POST and DELETE; refuse requests from other sites. */
 function isSameOrigin(request: Request): boolean {
@@ -39,17 +40,22 @@ export async function POST(request: Request) {
       return fail("Missing idToken.", 400);
     }
 
-    // Generous, because a whole campus may share one public address.
+    // First guard, per instance, before doing any work. Generous, because a
+    // whole campus may share one public address.
     const address =
       request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
-    if (isRateLimited(`session:${address}`, 60, 60_000)) {
-      return fail("Too many sign-in attempts. Please wait a minute.", 429);
+    if (isRateLimitedLocally(`session-address:${address}`, 60, 60_000)) {
+      return fail(TOO_MANY_SIGN_INS, 429);
     }
 
     const { auth, db } = getFirebaseAdmin();
     const decoded = await auth.verifyIdToken(body.idToken, true);
     if (Date.now() / 1000 - decoded.auth_time > MAX_SIGN_IN_AGE_SECONDS) {
       return fail("Please sign in again.", 401);
+    }
+    // Shared across instances, keyed by the verified account.
+    if (await isRateLimited(db, `session:${decoded.uid}`, 20, 60_000)) {
+      return fail(TOO_MANY_SIGN_INS, 429);
     }
 
     // A Firebase account alone grants nothing: an Admin must first create the

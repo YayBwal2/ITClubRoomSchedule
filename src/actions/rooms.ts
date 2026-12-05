@@ -436,7 +436,8 @@ export async function deleteRoom(
       const today = getTodayYangonDate();
       const classCount = scheduleSnap.docs.filter((doc) => {
         const s = doc.data() as ClassSchedule;
-        return s.status !== "cancelled" && (!s.date || s.date >= today);
+        const lastDate = s.date || s.end_date;
+        return s.status !== "cancelled" && (!lastDate || lastDate >= today);
       }).length;
       const bookingCount = proposalSnap.docs.filter((doc) =>
         isUpcomingBooking(doc.data() as ActivityProposal, today)

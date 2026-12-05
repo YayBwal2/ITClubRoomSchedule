@@ -3,22 +3,24 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AlertCircle, CheckCircle2 } from "lucide-react";
-import { getCurrentProfile } from "@/actions/profiles";
+import { CheckCircleIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import { loadCurrentProfile } from "@/lib/profile-cache";
+import { canEditTimetable, canReviewRequests } from "@/lib/permissions";
 import { notifyScheduleUpdated } from "@/lib/schedule-sync";
+import LoadingRows from "@/components/LoadingRows";
+import { pillTab } from "@/lib/ui";
 
 const NETWORK_ERROR =
   "Could not reach the server. Check your connection and try again.";
 
 export const inputClass =
-  "w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-900 outline-none focus:border-[#DE0808] disabled:opacity-60";
+  "w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm text-stone-900 outline-none focus:border-stone-900 disabled:opacity-60";
 export const primaryButton =
-  "px-4 py-2 rounded-xl text-xs font-black text-white bg-[#DE0808] hover:bg-[#C20707] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
+  "px-3 py-2 rounded-full text-sm font-semibold text-white bg-[#DE0808] hover:bg-[#C20707] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
 export const secondaryButton =
-  "px-3 py-1.5 rounded-lg text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
-export const cardClass =
-  "bg-white rounded-3xl border border-slate-200/90 shadow-sm";
-export const headCell = "py-3 px-4 text-left font-black";
+  "px-3 py-2 rounded-full text-sm text-stone-800 bg-white border border-stone-300 hover:bg-stone-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
+export const cardClass = "bg-white rounded-2xl border border-line";
+export const headCell = "py-3 px-4 text-left font-semibold";
 export const cell = "py-3 px-4 align-top";
 
 type Loader<T> = () => Promise<{ data: T | null; error: string | null }>;
@@ -101,10 +103,14 @@ export function useAction(onSuccess: () => void) {
   return { busy, notice, run };
 }
 
-/** The signed-in user. Buttons are hidden for non-admins; the server enforces it. */
+/** The signed-in user. Buttons are hidden from others; the server enforces it. */
 export function useCurrentUser() {
-  const { data } = useServerData(getCurrentProfile);
-  return { user: data, isAdmin: data?.role === "admin" };
+  const { data } = useServerData(loadCurrentProfile);
+  return {
+    user: data,
+    isAdmin: data?.role === "admin",
+    canEditTimetable: canEditTimetable(data),
+  };
 }
 
 const TABS = [
@@ -129,49 +135,53 @@ export function ManageShell({
   const { user } = useCurrentUser();
 
   return (
-    <div className="space-y-5">
-      <nav aria-label="Management sections" className="flex flex-wrap gap-2">
-        {TABS.map((tab) => (
-          <Link
-            key={tab.href}
-            href={tab.href}
-            aria-current={pathname === tab.href ? "page" : undefined}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-black ${
-              pathname === tab.href
-                ? "bg-[#DE0808] text-white"
-                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-            }`}
-          >
-            {tab.label}
-          </Link>
-        ))}
-      </nav>
-
-      <div className={`${cardClass} p-6`}>
-        <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-          {title}
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1">{description}</p>
-        {user?.role === "sse" && (
-          <p className="mt-2 text-xs font-bold text-blue-700">
-            Student Services Executive: view only.
-          </p>
-        )}
-      </div>
+    <div className="space-y-6">
+      <header className="space-y-3">
+        <div>
+          <h1 className="text-2xl font-bold text-stone-950">{title}</h1>
+          <p className="mt-1 text-sm text-stone-600">{description}</p>
+          {user?.role === "sse" && (
+            <p className="mt-1 text-sm text-stone-600">
+              Student Services Executive:{" "}
+              {canEditTimetable(user) && canReviewRequests(user)
+                ? "you can change classes and answer club requests."
+                : canEditTimetable(user)
+                  ? "you can change the class timetable."
+                  : canReviewRequests(user)
+                    ? "you can answer club requests. These screens are view only."
+                    : "view only."}
+            </p>
+          )}
+        </div>
+        <nav aria-label="Management sections" className="flex flex-wrap gap-2">
+          {TABS.map((tab) => (
+            <Link
+              key={tab.href}
+              href={tab.href}
+              aria-current={pathname === tab.href ? "page" : undefined}
+              className={pillTab(pathname === tab.href)}
+            >
+              {tab.label}
+            </Link>
+          ))}
+        </nav>
+      </header>
 
       {notice && (
         <div
+          key={notice.text}
+          data-animate="notice"
           role={notice.type === "error" ? "alert" : "status"}
-          className={`p-4 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+          className={`p-4 rounded-xl border text-xs font-medium flex items-center gap-2 ${
             notice.type === "error"
               ? "bg-rose-50 border-rose-200 text-rose-800"
               : "bg-emerald-50 border-emerald-200 text-emerald-800"
           }`}
         >
           {notice.type === "error" ? (
-            <AlertCircle className="w-4 h-4 shrink-0" />
+            <WarningCircleIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
           ) : (
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <CheckCircleIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
           )}
           <span>{notice.text}</span>
         </div>
@@ -198,14 +208,14 @@ export function DataState({
 }) {
   if (!loading && !error && !empty) return null;
   return (
-    <div className="py-10 px-4 text-center text-xs font-bold text-slate-500">
+    <div className="py-10 px-4 text-center text-xs font-medium text-stone-500">
       {loading ? (
-        <p role="status">Loading...</p>
+        <LoadingRows />
       ) : error ? (
         <div role="alert" className="text-rose-700 space-y-3">
           <p>{error}</p>
           <button type="button" onClick={onRetry} className={primaryButton}>
-            Try Again
+            Try again
           </button>
         </div>
       ) : (
@@ -224,7 +234,7 @@ export function Field({
 }) {
   return (
     <label className="block">
-      <span className="block text-[11px] font-black text-slate-500 uppercase mb-1">
+      <span className="block text-xs font-semibold text-stone-600 mb-1">
         {label}
       </span>
       {children}

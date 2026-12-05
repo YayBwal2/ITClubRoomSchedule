@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { TimetableSession, getPendingProposals, getTimetableForDate } from "@/actions/admin";
+import { TimetableSession, getOverview } from "@/actions/admin";
 import { getTodayYangonDate } from "@/lib/firebase/collections";
+import { formatDate, formatTimeRange } from "@/lib/format";
 import {
   DataState,
   Field,
@@ -13,11 +14,18 @@ import {
   inputClass,
   useServerData,
 } from "@/components/manage/shared";
+import { TONES, Tone, badge } from "@/lib/ui";
 
 const SOURCE_LABELS: Record<TimetableSession["source"], string> = {
   class_schedule: "Class",
   approved_proposal: "Approved event",
   pending_proposal: "Pending request",
+};
+
+const SOURCE_TONES: Record<TimetableSession["source"], Tone> = {
+  class_schedule: "lilac",
+  approved_proposal: "peach",
+  pending_proposal: "butter",
 };
 
 const subscribeNothing = () => () => {};
@@ -29,45 +37,21 @@ export default function OverviewDashboard() {
   const [campus, setCampus] = useState("");
   const date = pickedDate || today;
 
-  const loadTimetable = useCallback(
-    () =>
-      date
-        ? getTimetableForDate({ date })
-        : new Promise<never>(() => {}),
+  const loadOverview = useCallback(
+    () => (date ? getOverview(date) : new Promise<never>(() => {})),
     [date]
   );
-  const timetable = useServerData(loadTimetable);
-  const pending = useServerData(getPendingProposals);
+  const overview = useServerData(loadOverview);
+  const pending = overview.data?.pending;
 
-  const campuses = [...new Set(timetable.data?.map((s) => s.campus) ?? [])].sort();
-  const sessions = timetable.data?.filter((s) => !campus || s.campus === campus);
+  const campuses = [...new Set(overview.data?.sessions.map((s) => s.campus) ?? [])].sort();
+  const sessions = overview.data?.sessions.filter((s) => !campus || s.campus === campus);
 
   return (
     <ManageShell
-      title="Operations Overview"
+      title="Overview"
       description="Room use for a chosen day, and requests waiting for review."
     >
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {(Object.keys(SOURCE_LABELS) as TimetableSession["source"][]).map((source) => (
-          <div key={source} className={`${cardClass} p-4`}>
-            <span className="text-[11px] font-black text-slate-400 uppercase block">
-              {SOURCE_LABELS[source]}
-            </span>
-            <span className="text-xl font-black text-slate-900">
-              {sessions ? sessions.filter((s) => s.source === source).length : "–"}
-            </span>
-          </div>
-        ))}
-        <div className={`${cardClass} p-4`}>
-          <span className="text-[11px] font-black text-slate-400 uppercase block">
-            All pending requests
-          </span>
-          <span className="text-xl font-black text-slate-900">
-            {pending.data?.length ?? "–"}
-          </span>
-        </div>
-      </div>
-
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Date">
           <input
@@ -85,12 +69,24 @@ export default function OverviewDashboard() {
             ))}
           </select>
         </Field>
+        <ul className="flex flex-wrap gap-2 pb-1">
+          {(Object.keys(SOURCE_LABELS) as TimetableSession["source"][]).map(
+            (source) => (
+              <li key={source} className={`rounded-2xl px-4 py-2 ${TONES[SOURCE_TONES[source]]}`}>
+                <span className="mr-2 text-xl font-semibold tabular-nums">
+                  {sessions ? sessions.filter((x) => x.source === source).length : "–"}
+                </span>
+                <span className="text-sm">{SOURCE_LABELS[source]}</span>
+              </li>
+            )
+          )}
+        </ul>
       </div>
 
       <section className={`${cardClass} overflow-x-auto`}>
-        <h2 className="px-4 pt-4 pb-2 font-black text-slate-900">Day timetable</h2>
-        <table className="w-full text-xs">
-          <thead className="bg-slate-50 text-slate-500 uppercase">
+        <h2 className="px-4 pt-3 pb-2 text-base font-bold text-stone-950">Day timetable</h2>
+        <table className="stack-table w-full text-sm">
+          <thead className="border-y border-line text-stone-700">
             <tr>
               <th className={headCell}>Time</th>
               <th className={headCell}>Room</th>
@@ -98,53 +94,55 @@ export default function OverviewDashboard() {
               <th className={headCell}>Type</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-stone-200">
             {sessions?.map((s) => (
               <tr key={`${s.source}-${s.id}`}>
-                <td className={cell}>
-                  {s.start_time} - {s.end_time}
+                <td data-label="Time" className={cell}>
+                  {formatTimeRange(s.start_time, s.end_time)}
                 </td>
-                <td className={cell}>
+                <td data-label="Room" className={cell}>
                   {s.room_name}
-                  <div className="text-slate-400">{s.campus}</div>
+                  <div className="text-stone-500">{s.campus}</div>
                 </td>
-                <td className={cell}>
-                  <div className="font-black text-slate-900">{s.title}</div>
-                  {s.subtitle}
+                <td data-label="Session" className={cell}>
+                  <div className="font-semibold text-stone-900">{s.title}</div>
+                  {s.subtitle?.replace(" • ", " · ")}
                 </td>
-                <td className={`${cell} font-bold`}>{SOURCE_LABELS[s.source]}</td>
+                <td data-label="Type" className={cell}>
+                  <span className={badge(SOURCE_TONES[s.source])}>{SOURCE_LABELS[s.source]}</span>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
         <DataState
-          loading={timetable.loading}
-          error={timetable.error}
+          loading={overview.loading}
+          error={overview.error}
           empty={sessions?.length === 0}
           emptyText="Nothing is booked on this date."
-          onRetry={timetable.reload}
+          onRetry={overview.reload}
         />
       </section>
 
       <section className={`${cardClass} overflow-x-auto`}>
-        <h2 className="px-4 pt-4 pb-2 font-black text-slate-900">Waiting for review</h2>
-        <ul className="divide-y divide-slate-100 text-xs">
-          {pending.data?.map((p) => (
+        <h2 className="px-4 pt-3 pb-2 text-base font-bold text-stone-950">Waiting for review</h2>
+        <ul className="divide-y divide-stone-200 text-sm">
+          {pending?.map((p) => (
             <li key={p.id} className="px-4 py-3">
-              <span className="font-black text-slate-900">{p.title}</span> • {p.club_name}
-              <div className="text-slate-500">
-                {p.activity_date}, {p.start_time} - {p.end_time} • {p.room_name}, {p.campus} •{" "}
+              <span className="font-semibold text-stone-900">{p.title}</span> · {p.club_name}
+              <div className="text-stone-500">
+                {formatDate(p.activity_date)}, {formatTimeRange(p.start_time, p.end_time)} · {p.room_name}, {p.campus} ·{" "}
                 {p.expected_attendees} attendees
               </div>
             </li>
           ))}
         </ul>
         <DataState
-          loading={pending.loading}
-          error={pending.error}
-          empty={pending.data?.length === 0}
+          loading={overview.loading}
+          error={overview.error}
+          empty={pending?.length === 0}
           emptyText="No requests are waiting."
-          onRetry={pending.reload}
+          onRetry={overview.reload}
         />
       </section>
     </ManageShell>

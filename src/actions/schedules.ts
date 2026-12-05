@@ -1,19 +1,32 @@
 "use server";
 
-import { FieldValue } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  type Firestore,
+  type Transaction,
+} from "firebase-admin/firestore";
+import { addDays, occursOn } from "@/lib/class-dates";
 import {
   COLLECTIONS,
   buildAuditCreateFields,
   buildAuditUpdateFields,
   getDayOfWeekFromDate,
   getTimeWindow,
+  hasTimeOverlap,
   isCalendarDate,
   isDocumentId,
   parseTimeToMinutes,
 } from "@/lib/firebase/collections";
-import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import {
+  errorMessage,
+  requireActor,
+  requireTimetableEditor,
+} from "@/lib/firebase/action-helpers";
+import { lecturerKey } from "@/lib/class-periods";
+import {
+  assertLecturerFree,
   assertNoRoomOverlap,
+  assertReplacedClassesCanReturn,
   writeAuditLogInTransaction,
 } from "@/lib/firebase/overlap";
 import {
@@ -32,10 +45,27 @@ type ScheduleFields = Pick<
   | "batch"
   | "day_of_week"
   | "date"
+  | "start_date"
+  | "end_date"
   | "start_time"
   | "end_time"
   | "status"
->;
+> & {
+  /** One-off class: take the place of the weekly class(es) in that slot */
+  replace_regular?: boolean;
+};
+
+/** Fields a client may send. Skipped and replaced classes are set by the server. */
+type ScheduleInput = Omit<
+  ClassSchedule,
+  | "id"
+  | "created_at"
+  | "updated_at"
+  | "created_by"
+  | "updated_by"
+  | "skipped_dates"
+  | "replaces_class_ids"
+> & { replace_regular?: boolean };
 
 const MAX_TEXT_LENGTH = 120;
 const TEXT_FIELDS = [
@@ -45,6 +75,11 @@ const TEXT_FIELDS = [
   "batch",
 ] as const;
 const TIME_FIELDS = ["start_time", "end_time"] as const;
+const DATE_FIELDS = [
+  { key: "date", label: "Class date" },
+  { key: "start_date", label: "Start date" },
+  { key: "end_date", label: "End date" },
+] as const;
 const REQUIRED_FIELDS = [
   "room_id",
   "day_of_week",
@@ -66,7 +101,8 @@ const DAYS_OF_WEEK: readonly DayOfWeek[] = [
  * Copy only known class fields out of client input, validating each one.
  * Unknown keys are dropped. Campus, room name and minute values are never taken
  * from the client: they are derived from the room and the time strings.
- * An empty or null `date` becomes "", meaning "repeat weekly".
+ * An empty or null date field becomes "", meaning "not set" (an empty `date`
+ * means the class repeats weekly).
  */
 function parseScheduleFields(
   input: unknown,
@@ -126,12 +162,20 @@ function parseScheduleFields(
     value.day_of_week = raw.day_of_week;
   }
 
-  if (raw.date !== undefined) {
-    const date = raw.date === null ? "" : raw.date;
+  for (const { key, label } of DATE_FIELDS) {
+    if (raw[key] === undefined) continue;
+    const date = raw[key] === null ? "" : raw[key];
     if (typeof date !== "string" || (date && !isCalendarDate(date))) {
-      return { ok: false, error: "Class date must be a valid YYYY-MM-DD date." };
+      return { ok: false, error: `${label} must be a valid YYYY-MM-DD date.` };
     }
-    value.date = date;
+    value[key] = date;
+  }
+
+  if (raw.replace_regular !== undefined) {
+    if (typeof raw.replace_regular !== "boolean") {
+      return { ok: false, error: '"Replace regular class" must be true or false.' };
+    }
+    value.replace_regular = raw.replace_regular;
   }
 
   if (raw.status !== undefined) {
@@ -142,6 +186,53 @@ function parseScheduleFields(
   }
 
   return { ok: true, value: value as Partial<ScheduleFields> };
+}
+
+/** Problem with a weekly class's date range, or null when it is usable. */
+function rangeProblem(
+  day: DayOfWeek,
+  startDate: string,
+  endDate: string
+): string | null {
+  if (!startDate || !endDate) return null;
+  if (endDate < startDate) return "End date must be on or after the start date.";
+  for (let i = 0, date = startDate; i < 7 && date <= endDate; i += 1) {
+    if (getDayOfWeekFromDate(date) === day) return null;
+    date = addDays(date, 1);
+  }
+  return `No ${day} falls between ${startDate} and ${endDate}.`;
+}
+
+/**
+ * Weekly classes meeting in this room on `date` whose time overlaps: the ones a
+ * replacement for that slot takes over.
+ */
+async function findRegularClasses(
+  tx: Transaction,
+  db: Firestore,
+  slot: { roomId: string; date: string; start: number; end: number; selfId: string }
+): Promise<string[]> {
+  const snap = await tx.get(
+    db
+      .collection(COLLECTIONS.CLASS_SCHEDULES)
+      .where("room_id", "==", slot.roomId)
+      .where("day_of_week", "==", getDayOfWeekFromDate(slot.date))
+  );
+  const ids = snap.docs
+    .map((doc) => ({ ...(doc.data() as ClassSchedule), id: doc.id }))
+    .filter((item) => {
+      if (item.id === slot.selfId || item.date) return false;
+      const { start, end } = getTimeWindow(item);
+      return occursOn(item, slot.date) && hasTimeOverlap(slot.start, slot.end, start, end);
+    })
+    .map((item) => item.id);
+
+  if (ids.length === 0) {
+    throw new Error(
+      `No regular class meets in this room at that time on ${slot.date}, so there is nothing to replace.`
+    );
+  }
+  return ids;
 }
 
 /** A date-specific class must fall on the weekday it is filed under. */
@@ -179,21 +270,24 @@ export async function getClassSchedules(filters?: {
 }
 
 export async function createClassSchedule(
-  payload: Omit<
-    ClassSchedule,
-    "id" | "created_at" | "updated_at" | "created_by" | "updated_by"
-  >
+  payload: ScheduleInput
 ): Promise<{ success: boolean; error: string | null; data?: ClassSchedule }> {
   try {
-    const auth = await requireActor(
-      ["admin"],
-      "Forbidden: Only Admins can create class schedules."
+    const auth = await requireTimetableEditor(
+      "Forbidden: Only Admin or the class SSE can create class schedules."
     );
     if (!auth.ok) return { success: false, error: auth.error };
 
     const parsed = parseScheduleFields(payload, { requireAll: true });
     if (!parsed.ok) return { success: false, error: parsed.error };
-    const { date, status, ...fields } = parsed.value as ScheduleFields;
+    const {
+      date,
+      start_date: startDate,
+      end_date: endDate,
+      replace_regular: replaceRegular,
+      status,
+      ...fields
+    } = parsed.value as ScheduleFields;
 
     if (date && getDayOfWeekFromDate(date) !== fields.day_of_week) {
       return {
@@ -201,6 +295,20 @@ export async function createClassSchedule(
         error: dayMismatchMessage(date, fields.day_of_week),
       };
     }
+    if (date && (startDate || endDate)) {
+      return {
+        success: false,
+        error: "A one-off class has a single date, not a start and end date.",
+      };
+    }
+    if (!date && replaceRegular) {
+      return {
+        success: false,
+        error: "Choose the date on which this class replaces the regular one.",
+      };
+    }
+    const problem = rangeProblem(fields.day_of_week, startDate ?? "", endDate ?? "");
+    if (problem) return { success: false, error: problem };
 
     const { actor, db } = auth;
     const startMinutes = parseTimeToMinutes(fields.start_time);
@@ -208,17 +316,36 @@ export async function createClassSchedule(
 
     const docRef = db.collection(COLLECTIONS.CLASS_SCHEDULES).doc();
     const created = await db.runTransaction(async (tx) => {
-      const room = await assertNoRoomOverlap(tx, db, {
+      const replaces =
+        date && replaceRegular
+          ? await findRegularClasses(tx, db, {
+              roomId: fields.room_id,
+              date,
+              start: startMinutes,
+              end: endMinutes,
+              selfId: docRef.id,
+            })
+          : [];
+
+      const slot = {
         roomId: fields.room_id,
         dayOfWeek: fields.day_of_week,
         activityDate: date || undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        replacesClassIds: replaces,
         startMinutes,
         endMinutes,
-      });
+      };
+      const room = await assertNoRoomOverlap(tx, db, slot);
+      await assertLecturerFree(tx, db, fields.lecturer_name, slot);
 
       const schedule: ClassSchedule = {
         ...fields,
         ...(date ? { date } : {}),
+        ...(startDate ? { start_date: startDate } : {}),
+        ...(endDate ? { end_date: endDate } : {}),
+        ...(replaces.length > 0 ? { replaces_class_ids: replaces } : {}),
         id: docRef.id,
         campus: room.campus,
         room_name: room.name,
@@ -239,6 +366,7 @@ export async function createClassSchedule(
           room_id: schedule.room_id,
           course_code: schedule.course_code,
           day_of_week: schedule.day_of_week,
+          replaces_class_ids: replaces,
         },
       });
 
@@ -255,18 +383,19 @@ export async function createClassSchedule(
 }
 
 /**
- * Update a class. Room availability is re-checked when the room, day, date or
- * time changes, or when a cancelled class is reactivated. Send `date: ""` to
- * turn a one-off class into a weekly one.
+ * Update a class. Room availability is re-checked when the room, day, dates or
+ * time change, or when a cancelled class is reactivated. Send `date: ""` to
+ * turn a one-off class into a weekly one. `replace_regular` sets whether a
+ * one-off class replaces the weekly class in its slot; when omitted, an
+ * existing replacement is kept while the room and date stay the same.
  */
 export async function updateClassSchedule(
   scheduleId: string,
-  payload: Partial<Omit<ClassSchedule, "id" | "created_at" | "created_by">>
+  payload: Partial<ScheduleInput>
 ): Promise<{ success: boolean; error: string | null }> {
   try {
-    const auth = await requireActor(
-      ["admin"],
-      "Forbidden: Only Admins can update class schedules."
+    const auth = await requireTimetableEditor(
+      "Forbidden: Only Admin or the class SSE can update class schedules."
     );
     if (!auth.ok) return { success: false, error: auth.error };
     if (!isDocumentId(scheduleId)) {
@@ -301,6 +430,31 @@ export async function updateClassSchedule(
         nextDay = dateDay;
       }
 
+      // A weekly class keeps a date range; a one-off class never has one.
+      const nextStartDate = nextDate
+        ? ""
+        : (changes.start_date ?? current.start_date) || "";
+      const nextEndDate = nextDate
+        ? ""
+        : (changes.end_date ?? current.end_date) || "";
+      if (nextDate && (changes.start_date || changes.end_date)) {
+        throw new Error(
+          "A one-off class has a single date, not a start and end date."
+        );
+      }
+      if (!nextDate && changes.replace_regular) {
+        throw new Error(
+          "Choose the date on which this class replaces the regular one."
+        );
+      }
+      const rangeChanged =
+        nextStartDate !== (current.start_date || "") ||
+        nextEndDate !== (current.end_date || "");
+      if (rangeChanged || nextDay !== current.day_of_week) {
+        const problem = rangeProblem(nextDay, nextStartDate, nextEndDate);
+        if (problem) throw new Error(problem);
+      }
+
       const { start: currentStart, end: currentEnd } = getTimeWindow(current);
       const nextStart = changes.start_time
         ? parseTimeToMinutes(changes.start_time)
@@ -313,24 +467,80 @@ export async function updateClassSchedule(
         throw new Error("Invalid time slot: end time must be after start time.");
       }
 
+      const samePlace =
+        nextRoomId === current.room_id && nextDate === (current.date || "");
+      const oldReplaces =
+        current.status === "cancelled" ? [] : (current.replaces_class_ids ?? []);
+      let nextReplaces: string[] = [];
+      if (nextDate && nextStatus !== "cancelled") {
+        if (changes.replace_regular === true) {
+          nextReplaces =
+            samePlace && oldReplaces.length > 0 &&
+            nextStart === currentStart && nextEnd === currentEnd
+              ? oldReplaces
+              : await findRegularClasses(tx, db, {
+                  roomId: nextRoomId,
+                  date: nextDate,
+                  start: nextStart,
+                  end: nextEnd,
+                  selfId: scheduleId,
+                });
+        } else if (changes.replace_regular === undefined && samePlace) {
+          nextReplaces = current.replaces_class_ids ?? [];
+        }
+      } else if (nextDate && samePlace) {
+        // Remembered, so reactivating the class restores the replacement.
+        nextReplaces = current.replaces_class_ids ?? [];
+      }
+      const stillReplaced = nextStatus === "cancelled" ? [] : nextReplaces;
+      const released = oldReplaces.filter(
+        (id) => !(samePlace && stillReplaced.includes(id))
+      );
+      if (current.date && released.length > 0) {
+        await assertReplacedClassesCanReturn(tx, db, {
+          replacementId: scheduleId,
+          classIds: released,
+          date: current.date,
+          stillThere:
+            nextStatus !== "cancelled" && nextDate === current.date
+              ? {
+                  roomId: nextRoomId,
+                  start: nextStart,
+                  end: nextEnd,
+                  title: changes.course_title ?? current.course_title,
+                }
+              : undefined,
+        });
+      }
+
       const slotChanged =
         current.status === "cancelled" ||
-        nextRoomId !== current.room_id ||
+        !samePlace ||
         nextDay !== current.day_of_week ||
-        nextDate !== (current.date || "") ||
+        rangeChanged ||
         nextStart !== currentStart ||
-        nextEnd !== currentEnd;
+        nextEnd !== currentEnd ||
+        released.length > 0;
+
+      const slot = {
+        roomId: nextRoomId,
+        dayOfWeek: nextDay,
+        activityDate: nextDate || undefined,
+        startDate: nextStartDate || undefined,
+        endDate: nextEndDate || undefined,
+        skippedDates: nextDate ? [] : current.skipped_dates,
+        replacesClassIds: nextReplaces,
+        startMinutes: nextStart,
+        endMinutes: nextEnd,
+        excludeScheduleId: scheduleId,
+      };
+      const nextLecturer = changes.lecturer_name ?? current.lecturer_name;
+      const teacherChanged =
+        lecturerKey(nextLecturer) !== lecturerKey(current.lecturer_name);
 
       let room: Room | undefined;
       if (nextStatus !== "cancelled" && slotChanged) {
-        room = await assertNoRoomOverlap(tx, db, {
-          roomId: nextRoomId,
-          dayOfWeek: nextDay,
-          activityDate: nextDate || undefined,
-          startMinutes: nextStart,
-          endMinutes: nextEnd,
-          excludeScheduleId: scheduleId,
-        });
+        room = await assertNoRoomOverlap(tx, db, slot);
       } else {
         const roomSnap = await tx.get(
           db.collection(COLLECTIONS.ROOMS).doc(nextRoomId)
@@ -341,9 +551,28 @@ export async function updateClassSchedule(
         }
       }
 
+      if (nextStatus !== "cancelled" && (slotChanged || teacherChanged)) {
+        await assertLecturerFree(tx, db, nextLecturer, slot);
+      }
+
+      const stored: Record<string, unknown> = { ...changes };
+      delete stored.replace_regular;
+      // Remove settings that no longer apply rather than storing empty values.
+      const optional = {
+        date: nextDate,
+        start_date: nextStartDate,
+        end_date: nextEndDate,
+        replaces_class_ids: nextReplaces.length > 0 ? nextReplaces : "",
+        skipped_dates:
+          !nextDate && current.skipped_dates?.length ? current.skipped_dates : "",
+      };
+      for (const [key, value] of Object.entries(optional)) {
+        if (value) stored[key] = value;
+        else if (key in current || key in stored) stored[key] = FieldValue.delete();
+      }
+
       tx.update(docRef, {
-        ...changes,
-        ...(changes.date === "" ? { date: FieldValue.delete() } : {}),
+        ...stored,
         // Keep the copied room details in step with the room itself.
         ...(room ? { room_name: room.name, campus: room.campus } : {}),
         day_of_week: nextDay,

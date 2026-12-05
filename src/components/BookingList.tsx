@@ -6,25 +6,15 @@ import {
   cancelActivityProposal,
   getMyActivityProposals,
 } from "@/actions/bookings";
-import { getCurrentProfile } from "@/actions/profiles";
+import { loadCurrentProfile } from "@/lib/profile-cache";
 import { notifyScheduleUpdated } from "@/lib/schedule-sync";
 import { ActivityProposal, ProposalStatus } from "@/types/database";
-import {
-  Calendar,
-  Clock,
-  MapPin,
-  Plus,
-  CheckCircle2,
-  AlertCircle,
-  Eye,
-  X,
-  Building2,
-  Pencil,
-  Ban,
-  Package,
-  DollarSign,
-} from "lucide-react";
+import { CurrencyDollarIcon, PackageIcon, XIcon } from "@phosphor-icons/react";
 import BookingFormModal, { BookingPrefillData } from "./BookingFormModal";
+import { pillTab } from "@/lib/ui";
+import StatusMark from "./StatusMark";
+import LoadingRows from "./LoadingRows";
+import { formatDate, formatTimeRange } from "@/lib/format";
 
 export default function BookingList() {
   const router = useRouter();
@@ -101,13 +91,14 @@ export default function BookingList() {
         })()
       : null;
 
-    if (shouldOpenModal) {
-      window.history.replaceState({}, "", "/bookings");
-    }
-
-    Promise.all([getCurrentProfile(), getMyActivityProposals()]).then(
+    Promise.all([loadCurrentProfile(), getMyActivityProposals()]).then(
       ([profileRes, proposalsRes]) => {
         if (cancelled) return;
+
+        // Cleared only now, so a cancelled first run does not lose the request.
+        if (shouldOpenModal) {
+          window.history.replaceState({}, "", "/bookings");
+        }
 
         setTodayDate(
           new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Yangon" }).format(
@@ -196,7 +187,7 @@ export default function BookingList() {
     if (!res.success || !res.data) {
       setActionMessage({
         type: "error",
-        text: res.error || "Failed to cancel proposal.",
+        text: res.error || "Failed to cancel the request.",
       });
       return;
     }
@@ -217,65 +208,29 @@ export default function BookingList() {
     setCancelReason("");
   };
 
-  const getStatusBadge = (status: ProposalStatus) => {
-    switch (status) {
-      case "approved":
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <CheckCircle2 className="w-3 h-3" /> Approved
-          </span>
-        );
-      case "rejected":
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-50 text-rose-700 border border-rose-200">
-            <AlertCircle className="w-3 h-3" /> Rejected
-          </span>
-        );
-      case "cancelled":
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-slate-100 text-slate-600 border border-slate-200">
-            <Ban className="w-3 h-3" /> Cancelled
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-amber-50 text-amber-700 border border-amber-200">
-            <Clock className="w-3 h-3" /> Pending Review
-          </span>
-        );
-    }
-  };
-
   return (
     <div className="space-y-6">
-      {/* Top Header Card */}
-      <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/90 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-5">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50 text-[#DE0808] text-xs font-bold mb-1 border border-red-200">
-            <Building2 className="w-3.5 h-3.5" /> Coordinator Booking Portal
-          </div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-            Club Room Reservations & Proposals
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Track your submitted activity proposals, edit pending requests, and manage room allocations.
+          <h1 className="text-2xl font-bold text-stone-950">Your room requests</h1>
+          <p className="mt-1 text-sm text-stone-600">
+            You can change or cancel a request while it is waiting.
           </p>
         </div>
-
         <button
+          type="button"
           onClick={() => {
             setEditingProposal(null);
             setIsModalOpen(true);
           }}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-[#DE0808] hover:bg-[#C20707] text-white font-black text-xs sm:text-sm shadow-sm transition-all cursor-pointer self-start md:self-auto"
+          className="h-9 px-4 rounded-full bg-[#DE0808] hover:bg-[#C20707] text-white text-sm font-semibold cursor-pointer"
         >
-          <Plus className="w-4 h-4" />
-          <span>New Reservation</span>
+          New request
         </button>
-      </div>
+      </header>
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap gap-2">
         {(["all", "pending", "approved", "rejected", "cancelled"] as const).map(
           (filter) => {
             const count =
@@ -287,21 +242,12 @@ export default function BookingList() {
             return (
               <button
                 key={filter}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => setActiveFilter(filter)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 ${isActive
-                    ? "bg-[#DE0808] text-white shadow-2xs"
-                    : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                  }`}
+                className={`${pillTab(isActive)} capitalize`}
               >
-                <span>{filter}</span>
-                <span
-                  className={`px-1.5 py-0.2 rounded-md text-[10px] ${isActive
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-100 text-slate-700"
-                    }`}
-                >
-                  {count}
-                </span>
+                {filter} ({loading ? "–" : count})
               </button>
             );
           }
@@ -311,7 +257,7 @@ export default function BookingList() {
       {/* Action Feedback Banner */}
       {actionMessage && (
         <div
-          className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center justify-between ${actionMessage.type === "success"
+          className={`p-4 rounded-xl border text-xs font-medium flex items-center justify-between ${actionMessage.type === "success"
               ? "bg-emerald-50 border-emerald-200 text-emerald-800"
               : "bg-rose-50 border-rose-200 text-rose-800"
             }`}
@@ -321,157 +267,110 @@ export default function BookingList() {
             onClick={() => setActionMessage(null)}
             className="text-current opacity-60 hover:opacity-100 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <XIcon className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
       {/* Load Error Alert */}
       {loadError && (
-        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">
           {loadError}
         </div>
       )}
 
-      {/* Bookings Grid */}
+      {/* Requests, one row each */}
       {loading ? (
-        <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center shadow-xs text-xs font-bold text-slate-400">
-          Loading your reservations from Firestore...
+        <div className="rounded-xl border border-line bg-white">
+          <LoadingRows label="Loading your requests..." rows={3} />
         </div>
       ) : filteredProposals.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center shadow-xs">
-          <Calendar className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <h3 className="font-bold text-slate-900 text-base">
-            No booking requests found
-          </h3>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1 mb-4">
-            You don&apos;t have any{" "}
-            {activeFilter !== "all" ? activeFilter : ""} proposals yet. Click
-            below to submit a new request.
+        <div className="rounded-xl border border-line bg-white p-10 text-center text-sm text-stone-600">
+          <p>
+            {activeFilter === "all"
+              ? "You have not requested a room yet."
+              : `You have no ${activeFilter} requests.`}
           </p>
-          <button
-            onClick={() => {
-              setEditingProposal(null);
-              setIsModalOpen(true);
-            }}
-            className="px-4 py-2 bg-[#DE0808] text-white rounded-xl text-xs font-black cursor-pointer"
-          >
-            + Create Reservation
-          </button>
+          <p className="mt-1">
+            Pick a free time on the{" "}
+            <a href="/schedule" className="font-semibold text-stone-950 underline underline-offset-2">
+              room schedule
+            </a>
+            , or press New request.
+          </p>
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <ul className="space-y-3">
           {filteredProposals.map((item) => (
-            <div
+            <li
               key={item.id}
-              className="bg-white rounded-3xl border border-slate-200/90 p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
+              className="grid gap-x-6 gap-y-2 rounded-2xl border border-line bg-white p-4 md:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_7rem_auto] md:items-start"
             >
-              <div>
-                <div className="flex items-start justify-between gap-2 mb-2">
-                  <span className="text-[11px] font-black text-[#DE0808] uppercase tracking-wider">
-                    {item.club_name}
-                  </span>
-                  {getStatusBadge(item.status)}
-                </div>
-
-                <h3 className="font-black text-slate-900 text-base line-clamp-1 mb-1">
-                  {item.title}
-                </h3>
-                <p className="text-xs text-slate-500 line-clamp-2 mb-4">
-                  {item.description}
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-stone-950 break-words">{item.title}</h2>
+                <p className="text-sm text-stone-600">
+                  {item.club_name} · {item.expected_attendees} people
                 </p>
+              </div>
 
-                <div className="space-y-2 bg-slate-50 rounded-2xl p-3.5 border border-slate-100 text-xs text-slate-700">
-                  <div className="flex items-center gap-2">
-                    <MapPin className="w-3.5 h-3.5 text-[#DE0808] shrink-0" />
-                    <span className="font-bold">{item.campus}</span>
-                    <span className="text-slate-400">•</span>
-                    <span className="font-semibold text-slate-900">
-                      {item.room_name}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Calendar className="w-3.5 h-3.5 text-[#DE0808] shrink-0" />
-                    <span>{item.activity_date}</span>
-                    <span className="text-slate-400">•</span>
-                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span>
-                      {item.start_time} - {item.end_time}
-                    </span>
-                  </div>
-                </div>
-
-                {item.requested_equipment &&
-                  item.requested_equipment.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-1">
-                      {item.requested_equipment.slice(0, 3).map((eq) => (
-                        <span
-                          key={eq}
-                          className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold"
-                        >
-                          {eq}
-                        </span>
-                      ))}
-                      {item.requested_equipment.length > 3 && (
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-bold">
-                          +{item.requested_equipment.length - 3} more
-                        </span>
-                      )}
-                    </div>
-                  )}
-
+              <div className="text-sm text-stone-800">
+                <p>
+                  {item.room_name}, {item.campus}
+                </p>
+                <p className="text-stone-600">
+                  {formatDate(item.activity_date)}, {formatTimeRange(item.start_time, item.end_time)}
+                </p>
                 {(item.status === "rejected" || item.status === "cancelled") &&
                   item.rejection_reason && (
-                    <div className="mt-3 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px]">
-                      <span className="font-black">
+                    <p className="mt-1 text-rose-800">
+                      <span className="font-semibold">
                         {item.status === "cancelled" ? "Note: " : "Reason: "}
                       </span>
-                      <span>{item.rejection_reason}</span>
-                    </div>
+                      {item.rejection_reason}
+                    </p>
                   )}
               </div>
 
-              <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-400 font-semibold">
-                  Attendees: {item.expected_attendees}
-                </span>
-                <div className="flex items-center gap-2">
-                  {canEditProposal(item) && (
-                    <button
-                      onClick={() => {
-                        setEditingProposal(item);
-                        setIsModalOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-                    >
-                      <Pencil className="w-3 h-3" />
-                      <span>Edit</span>
-                    </button>
-                  )}
-                  {canCancelProposal(item) && (
-                    <button
-                      onClick={() => {
-                        setCancellingTarget(item);
-                        setCancelReason("");
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold cursor-pointer"
-                    >
-                      <Ban className="w-3 h-3" />
-                      <span>Cancel</span>
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setInspectProposal(item)}
-                    className="inline-flex items-center gap-1 text-xs font-black text-[#DE0808] hover:text-[#C20707] cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>Details</span>
-                  </button>
-                </div>
+              <div>
+                <StatusMark status={item.status} />
               </div>
-            </div>
+
+              <div className="flex items-center gap-4 text-sm md:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setInspectProposal(item)}
+                  className="text-stone-800 underline underline-offset-2 hover:text-stone-950 cursor-pointer"
+                >
+                  Details
+                </button>
+                {canEditProposal(item) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingProposal(item);
+                      setIsModalOpen(true);
+                    }}
+                    className="text-stone-800 underline underline-offset-2 hover:text-stone-950 cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                )}
+                {canCancelProposal(item) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCancellingTarget(item);
+                      setCancelReason("");
+                    }}
+                    className="text-[#DE0808] underline underline-offset-2 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       {/* Create / Edit Booking Form Modal */}
@@ -489,37 +388,37 @@ export default function BookingList() {
 
       {/* Cancel Confirmation Modal */}
       {cancellingTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div data-animate="modal" className="bg-white rounded-xl max-w-md w-full p-6 shadow-2xl border border-stone-200 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-black text-slate-900">
-                  Cancel Proposal?
+                <h3 className="text-base font-semibold text-stone-900">
+                  Cancel this request?
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-stone-500 mt-1">
                   Cancelling &ldquo;{cancellingTarget.title}&rdquo; will release{" "}
-                  {cancellingTarget.room_name} ({cancellingTarget.activity_date}{" "}
-                  {cancellingTarget.start_time} - {cancellingTarget.end_time}).
+                  {cancellingTarget.room_name} ({formatDate(cancellingTarget.activity_date)}{" "}
+                  {formatTimeRange(cancellingTarget.start_time, cancellingTarget.end_time)}).
                 </p>
               </div>
               <button
                 onClick={() => setCancellingTarget(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-stone-400 hover:text-stone-700 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <XIcon className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Cancellation Note (Optional)
+              <label className="block text-xs font-medium text-stone-700 mb-1">
+                Note (optional)
               </label>
               <input
                 type="text"
                 placeholder="e.g. Event rescheduled to next month"
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold outline-none focus:border-[#DE0808]"
+                className="w-full px-4 py-3 rounded-xl border border-stone-200 text-xs font-medium outline-none focus:border-stone-900"
               />
             </div>
 
@@ -527,19 +426,19 @@ export default function BookingList() {
               <button
                 type="button"
                 onClick={() => setCancellingTarget(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="px-4 py-2 rounded-xl border border-stone-200 text-xs font-medium text-stone-700 hover:bg-stone-100 cursor-pointer"
               >
-                Keep Proposal
+                Keep request
               </button>
               <button
                 type="button"
                 disabled={cancellingId === cancellingTarget.id}
                 onClick={handleConfirmCancel}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black disabled:opacity-50 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
               >
                 {cancellingId === cancellingTarget.id
                   ? "Cancelling..."
-                  : "Confirm Cancel"}
+                  : "Cancel request"}
               </button>
             </div>
           </div>
@@ -548,62 +447,61 @@ export default function BookingList() {
 
       {/* Inspect Modal */}
       {inspectProposal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 relative max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div data-animate="modal" className="bg-white rounded-xl max-w-xl w-full p-6 shadow-2xl border border-stone-200 relative max-h-[90vh] overflow-y-auto">
             <button
               onClick={() => setInspectProposal(null)}
-              className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 cursor-pointer"
+              className="absolute top-5 right-5 text-stone-400 hover:text-stone-700 cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <XIcon className="w-5 h-5" aria-hidden="true" />
             </button>
 
             <div className="mb-4">
               <div className="flex items-center gap-2 mb-1">
-                <span className="text-xs font-black text-[#DE0808] uppercase tracking-wider">
+                <span className="text-xs font-semibold text-[#DE0808]">
                   {inspectProposal.club_name}
                 </span>
-                {getStatusBadge(inspectProposal.status)}
+                <StatusMark status={inspectProposal.status} />
               </div>
-              <h2 className="text-lg font-black text-slate-900">
+              <h2 className="text-lg font-semibold text-stone-900">
                 {inspectProposal.title}
               </h2>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-stone-500 mt-1">
                 {inspectProposal.description}
               </p>
             </div>
 
-            <div className="space-y-3 text-xs divide-y divide-slate-100">
+            <div className="space-y-3 text-xs divide-y divide-stone-100">
               <div className="pt-2 flex items-center justify-between">
-                <span className="text-slate-500 font-bold">Campus & Room</span>
-                <span className="font-black text-slate-900">
+                <span className="text-stone-500 font-medium">Campus & Room</span>
+                <span className="font-semibold text-stone-900">
                   {inspectProposal.campus} • {inspectProposal.room_name}
                 </span>
               </div>
               <div className="pt-2 flex items-center justify-between">
-                <span className="text-slate-500 font-bold">Date & Time</span>
-                <span className="font-black text-slate-900">
-                  {inspectProposal.activity_date} ({inspectProposal.start_time} -{" "}
-                  {inspectProposal.end_time})
+                <span className="text-stone-500 font-medium">Date & Time</span>
+                <span className="font-semibold text-stone-900">
+                  {formatDate(inspectProposal.activity_date)} ({formatTimeRange(inspectProposal.start_time, inspectProposal.end_time)})
                 </span>
               </div>
               <div className="pt-2 flex items-center justify-between">
-                <span className="text-slate-500 font-bold">Attendees</span>
-                <span className="font-black text-slate-900">
+                <span className="text-stone-500 font-medium">Attendees</span>
+                <span className="font-semibold text-stone-900">
                   {inspectProposal.expected_attendees} pax
                 </span>
               </div>
 
               {inspectProposal.organizer_name && (
                 <div className="pt-2 space-y-1">
-                  <span className="text-slate-500 font-bold block">
-                    Organizer Contact
+                  <span className="text-stone-500 font-medium block">
+                    Organizer contact
                   </span>
-                  <div className="bg-slate-50 p-2.5 rounded-xl space-y-1">
-                    <div className="font-black text-slate-900">
+                  <div className="bg-stone-50 p-3 rounded-xl space-y-1">
+                    <div className="font-semibold text-stone-900">
                       {inspectProposal.organizer_name} (
                       {inspectProposal.organizer_role})
                     </div>
-                    <div className="text-slate-600 flex flex-wrap items-center gap-3">
+                    <div className="text-stone-600 flex flex-wrap items-center gap-3">
                       <span>Email: {inspectProposal.organizer_email}</span>
                       <span>Phone: {inspectProposal.organizer_phone}</span>
                     </div>
@@ -614,17 +512,17 @@ export default function BookingList() {
               {(inspectProposal.expected_budget ||
                 inspectProposal.budget_details) && (
                   <div className="pt-2 space-y-1">
-                    <span className="text-slate-500 font-bold flex items-center gap-1">
-                      <DollarSign className="w-3.5 h-3.5" /> Budget
+                    <span className="text-stone-500 font-medium flex items-center gap-1">
+                      <CurrencyDollarIcon className="w-3.5 h-3.5" aria-hidden="true" /> Budget
                     </span>
-                    <div className="bg-slate-50 p-2.5 rounded-xl space-y-1">
+                    <div className="bg-stone-50 p-3 rounded-xl space-y-1">
                       {inspectProposal.expected_budget && (
-                        <div className="font-black text-slate-900">
+                        <div className="font-semibold text-stone-900">
                           {inspectProposal.expected_budget}
                         </div>
                       )}
                       {inspectProposal.budget_details && (
-                        <div className="text-slate-600">
+                        <div className="text-stone-600">
                           {inspectProposal.budget_details}
                         </div>
                       )}
@@ -635,19 +533,19 @@ export default function BookingList() {
               {inspectProposal.suppliers &&
                 inspectProposal.suppliers.length > 0 && (
                   <div className="pt-2 space-y-1">
-                    <span className="text-slate-500 font-bold block">
+                    <span className="text-stone-500 font-medium block">
                       Suppliers
                     </span>
                     <div className="space-y-1">
                       {inspectProposal.suppliers.map((s, idx) => (
                         <div
                           key={idx}
-                          className="bg-slate-50 p-2 rounded-lg flex justify-between"
+                          className="bg-stone-50 p-2 rounded-xl flex justify-between"
                         >
-                          <span className="font-bold text-slate-800">
+                          <span className="font-medium text-stone-800">
                             {s.name}
                           </span>
-                          <span className="text-slate-600">{s.phone}</span>
+                          <span className="text-stone-600">{s.phone}</span>
                         </div>
                       ))}
                     </div>
@@ -656,15 +554,15 @@ export default function BookingList() {
 
               {inspectProposal.requested_equipment &&
                 inspectProposal.requested_equipment.length > 0 && (
-                  <div className="pt-2 space-y-1.5">
-                    <span className="text-slate-500 font-bold flex items-center gap-1">
-                      <Package className="w-3.5 h-3.5" /> Requested Equipment
+                  <div className="pt-2 space-y-2">
+                    <span className="text-stone-500 font-medium flex items-center gap-1">
+                      <PackageIcon className="w-3.5 h-3.5" aria-hidden="true" /> Requested Equipment
                     </span>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {inspectProposal.requested_equipment.map((eq) => (
                         <span
                           key={eq}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold"
+                          className="px-3 py-1 rounded-xl bg-stone-100 text-stone-800 font-medium"
                         >
                           {eq}
                         </span>
@@ -675,10 +573,10 @@ export default function BookingList() {
 
               {inspectProposal.additional_requests && (
                 <div className="pt-2 space-y-1">
-                  <span className="text-slate-500 font-bold block">
+                  <span className="text-stone-500 font-medium block">
                     Comments & Requests
                   </span>
-                  <p className="bg-slate-50 p-2.5 rounded-xl text-slate-700 italic">
+                  <p className="bg-stone-50 p-3 rounded-xl text-stone-700">
                     &ldquo;{inspectProposal.additional_requests}&rdquo;
                   </p>
                 </div>
@@ -694,9 +592,9 @@ export default function BookingList() {
                     setEditingProposal(target);
                     setIsModalOpen(true);
                   }}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-black cursor-pointer"
+                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-semibold cursor-pointer"
                 >
-                  Edit Proposal
+                  Edit request
                 </button>
               )}
               {canCancelProposal(inspectProposal) && (
@@ -705,14 +603,14 @@ export default function BookingList() {
                     setCancellingTarget(inspectProposal);
                     setCancelReason("");
                   }}
-                  className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-black cursor-pointer"
+                  className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-semibold cursor-pointer"
                 >
-                  Cancel Proposal
+                  Cancel request
                 </button>
               )}
               <button
                 onClick={() => setInspectProposal(null)}
-                className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-black cursor-pointer"
+                className="px-4 py-2 bg-stone-900 text-white rounded-xl text-xs font-semibold cursor-pointer"
               >
                 Close
               </button>

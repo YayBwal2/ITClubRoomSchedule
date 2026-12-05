@@ -26,6 +26,24 @@ function overlaps(a, b) {
   return Math.min(aStart, aEnd, bStart, bEnd) >= 0 && aStart < bEnd && aEnd > bStart;
 }
 
+/** Classes that meet on `date`; same rules as `src/lib/class-dates.ts`. */
+function classesOnDate(schedules, date) {
+  const meeting = schedules.filter((c) => {
+    if (c.status === "cancelled") return false;
+    if (c.date) return c.date === date;
+    return (
+      c.day_of_week === dayOfWeek(date) &&
+      (!c.start_date || date >= c.start_date) &&
+      (!c.end_date || date <= c.end_date) &&
+      !c.skipped_dates?.includes(date)
+    );
+  });
+  const replaced = new Set(
+    meeting.filter((c) => c.date).flatMap((c) => c.replaces_class_ids ?? [])
+  );
+  return meeting.filter((c) => !replaced.has(c.id));
+}
+
 /**
  * @param {{profiles: object[], proposals: object[], schedules: object[]}} data
  * @param {string} today "YYYY-MM-DD"
@@ -42,12 +60,8 @@ export function findProblems({ profiles, proposals, schedules }, today) {
         doubleBookings.push(`${a.activity_date} ${a.room_id}: proposals ${a.id} and ${b.id}`);
       }
     }
-    for (const c of schedules) {
-      if (c.status === "cancelled" || c.room_id !== a.room_id) continue;
-      const sameDay = c.date
-        ? c.date === a.activity_date
-        : c.day_of_week === dayOfWeek(a.activity_date);
-      if (sameDay && overlaps(a, c)) {
+    for (const c of classesOnDate(schedules, a.activity_date)) {
+      if (c.room_id === a.room_id && overlaps(a, c)) {
         doubleBookings.push(`${a.activity_date} ${a.room_id}: proposal ${a.id} and class ${c.id}`);
       }
     }

@@ -3,6 +3,10 @@
 const SCHEDULE_CHANNEL = "cfss_schedule_sync";
 const SCHEDULE_EVENT = "cfss:schedule-updated";
 const SCHEDULE_STORAGE_KEY = "cfss_schedule_updated_at";
+// One change reaches a tab by more than one route; wait this long and load once.
+const MERGE_SIGNALS_MS = 100;
+// Coming back to the tab reloads at most this often. Changes always reload.
+const RETURN_RELOAD_GAP_MS = 10_000;
 
 /**
  * Notify all open tabs and same-tab listeners that room bookings or schedules changed.
@@ -35,13 +39,23 @@ export function notifyScheduleUpdated(): void {
 export function subscribeScheduleUpdates(onUpdate: () => void): () => void {
   if (typeof window === "undefined") return () => {};
 
-  const handleCustomEvent = () => onUpdate();
-  const handleFocus = () => onUpdate();
-  const handleVisibility = () => {
-    if (!document.hidden) onUpdate();
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  let lastReturn = 0;
+  const reload = () => {
+    clearTimeout(pending);
+    pending = setTimeout(onUpdate, MERGE_SIGNALS_MS);
   };
+
+  const handleCustomEvent = () => reload();
+  // Returning to a tab fires both "focus" and "visibilitychange".
+  const handleFocus = () => {
+    if (document.hidden || Date.now() - lastReturn < RETURN_RELOAD_GAP_MS) return;
+    lastReturn = Date.now();
+    reload();
+  };
+  const handleVisibility = handleFocus;
   const handleStorage = (e: StorageEvent) => {
-    if (e.key === SCHEDULE_STORAGE_KEY) onUpdate();
+    if (e.key === SCHEDULE_STORAGE_KEY) reload();
   };
 
   window.addEventListener(SCHEDULE_EVENT, handleCustomEvent);
@@ -53,13 +67,14 @@ export function subscribeScheduleUpdates(onUpdate: () => void): () => void {
   if ("BroadcastChannel" in window) {
     try {
       channel = new BroadcastChannel(SCHEDULE_CHANNEL);
-      channel.onmessage = () => onUpdate();
+      channel.onmessage = () => reload();
     } catch {
       channel = null;
     }
   }
 
   return () => {
+    clearTimeout(pending);
     window.removeEventListener(SCHEDULE_EVENT, handleCustomEvent);
     window.removeEventListener("focus", handleFocus);
     window.removeEventListener("storage", handleStorage);
