@@ -46,6 +46,19 @@ export default function OverviewDashboard() {
 
   const campuses = [...new Set(overview.data?.sessions.map((s) => s.campus) ?? [])].sort();
   const sessions = overview.data?.sessions.filter((s) => !campus || s.campus === campus);
+  // One section per campus, each in time order.
+  const sessionGroups = [...new Set(sessions?.map((s) => s.campus) ?? [])]
+    .sort()
+    .map((name) => ({
+      name,
+      list: (sessions ?? [])
+        .filter((s) => s.campus === name)
+        .sort(
+          (a, b) =>
+            a.start_minutes - b.start_minutes ||
+            a.room_name.localeCompare(b.room_name, undefined, { numeric: true })
+        ),
+    }));
 
   return (
     <ManageShell
@@ -94,26 +107,37 @@ export default function OverviewDashboard() {
               <th className={headCell}>Type</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-stone-200">
-            {sessions?.map((s) => (
-              <tr key={`${s.source}-${s.id}`} data-animate="row">
-                <td data-label="Time" className={cell}>
-                  {formatTimeRange(s.start_time, s.end_time)}
-                </td>
-                <td data-label="Room" className={cell}>
-                  {s.room_name}
-                  <div className="text-stone-500">{s.campus}</div>
-                </td>
-                <td data-label="Session" className={cell}>
-                  <div className="font-semibold text-stone-900">{s.title}</div>
-                  {s.subtitle?.replace(" • ", " · ")}
-                </td>
-                <td data-label="Type" className={cell}>
-                  <span className={badge(SOURCE_TONES[s.source])}>{SOURCE_LABELS[s.source]}</span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
+          {sessionGroups.map(({ name, list }) => (
+            <tbody key={name} className="divide-y divide-stone-200">
+              {!campus && (
+                <tr className="bg-stone-50">
+                  <th colSpan={4} scope="colgroup" className="px-4 py-2 text-left text-sm font-semibold text-stone-950">
+                    {name}
+                    <span className="ml-2 font-normal text-stone-500">
+                      {list.length} {list.length === 1 ? "booking" : "bookings"}
+                    </span>
+                  </th>
+                </tr>
+              )}
+              {list.map((s) => (
+                <tr key={`${s.source}-${s.id}`} data-animate="row">
+                  <td data-label="Time" className={`${cell} whitespace-nowrap`}>
+                    {formatTimeRange(s.start_time, s.end_time)}
+                  </td>
+                  <td data-label="Room" className={cell}>
+                    {s.room_name}
+                  </td>
+                  <td data-label="Session" className={cell}>
+                    <div className="font-semibold text-stone-950">{s.title}</div>
+                    <div className="text-sm text-stone-600">{s.subtitle}</div>
+                  </td>
+                  <td data-label="Type" className={cell}>
+                    <span className={badge(SOURCE_TONES[s.source])}>{SOURCE_LABELS[s.source]}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
         </table>
         <DataState
           loading={overview.loading}

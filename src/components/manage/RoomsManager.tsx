@@ -20,6 +20,7 @@ import {
   inputClass,
   primaryButton,
   secondaryButton,
+  smallButton,
   useAction,
   useCurrentUser,
   useServerData,
@@ -50,6 +51,8 @@ export default function RoomsManager() {
   const [form, setForm] = useState(EMPTY_FORM);
   // null: form closed. "new": creating. Otherwise the room being edited.
   const [editing, setEditing] = useState<Room | "new" | null>(null);
+  const [search, setSearch] = useState("");
+  const [campusFilter, setCampusFilter] = useState("");
 
   const openForm = (target: Room | "new") => {
     setEditing(target);
@@ -115,17 +118,55 @@ export default function RoomsManager() {
     );
   };
 
+  // Rooms grouped by campus, in natural order ("Room 2" before "Room 10").
+  const roomCampuses = [...new Set(rooms.data?.map((r) => r.campus) ?? [])].sort();
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const campusGroups = roomCampuses
+    .filter((campus) => !campusFilter || campus === campusFilter)
+    .map((campus) => ({
+      campus,
+      list: (rooms.data ?? [])
+        .filter((r) => r.campus === campus)
+        .filter((r) => {
+          const text = `${r.name} ${r.building} floor ${r.floor}`.toLowerCase();
+          return words.every((word) => text.includes(word));
+        })
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })),
+    }))
+    .filter((group) => group.list.length > 0);
+
   return (
     <ManageShell
       title="Rooms"
       description="Classrooms and facilities across all campuses."
       notice={notice}
     >
-      {isAdmin && !editing && (
-        <button type="button" onClick={() => openForm("new")} className={primaryButton}>
-          Add room
-        </button>
-      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {isAdmin && !editing && (
+          <button type="button" onClick={() => openForm("new")} className={primaryButton}>
+            Add room
+          </button>
+        )}
+        <select
+          aria-label="Filter by campus"
+          className={`${inputClass} !w-auto`}
+          value={campusFilter}
+          onChange={(e) => setCampusFilter(e.target.value)}
+        >
+          <option value="">All campuses</option>
+          {roomCampuses.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+        <input
+          type="search"
+          aria-label="Search rooms"
+          placeholder="Search rooms"
+          className={`${inputClass} !w-64 max-w-full`}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
 
       {isAdmin && editing && (
         <form onSubmit={handleSubmit} className={`${cardClass} p-6 space-y-4`}>
@@ -217,58 +258,84 @@ export default function RoomsManager() {
           <thead className="border-b border-line text-stone-700">
             <tr>
               <th className={headCell}>Room</th>
-              <th className={headCell}>Location</th>
-              <th className={headCell}>Capacity</th>
+              <th className={headCell}>Seats</th>
               <th className={headCell}>Facilities</th>
               <th className={headCell}>Status</th>
               {isAdmin && <th className={headCell}>Actions</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-stone-200">
-            {rooms.data?.map((room) => (
-              <tr key={room.id} data-animate="row">
-                <td className={`${cell} font-semibold text-stone-900`}>{room.name}</td>
-                <td data-label="Location" className={cell}>
-                  {room.campus}
-                  <div className="text-stone-400">
-                    {room.building}, floor {room.floor}
-                  </div>
-                </td>
-                <td data-label="Capacity" className={cell}>{room.capacity}</td>
-                <td data-label="Facilities" className={cell}>
-                  {FACILITIES.filter(({ key }) => room[key])
-                    .map(({ label }) => label)
-                    .join(", ") || "None"}
-                </td>
-                <td data-label="Status" className={cell}>
-                  <span className={badge(room.status === "active" ? "mint" : "butter")}>
-                    {room.status === "active" ? "Active" : "Maintenance"}
+          {campusGroups.map(({ campus, list }) => (
+            <tbody key={campus} className="divide-y divide-stone-200">
+              <tr className="bg-stone-50">
+                <th colSpan={isAdmin ? 5 : 4} scope="colgroup" className="px-4 py-2 text-left text-sm font-semibold text-stone-950">
+                  {campus}
+                  <span className="ml-2 font-normal text-stone-500">
+                    {list.length} {list.length === 1 ? "room" : "rooms"}
+                    {list.some((r) => r.status !== "active") &&
+                      ` · ${list.filter((r) => r.status !== "active").length} under maintenance`}
                   </span>
-                </td>
-                {isAdmin && (
+                </th>
+              </tr>
+              {list.map((room) => (
+                <tr key={room.id} data-animate="row">
                   <td className={cell}>
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" disabled={busy} onClick={() => openForm(room)} className={secondaryButton}>
-                        Edit
-                      </button>
-                      <button type="button" disabled={busy} onClick={() => toggleStatus(room)} className={secondaryButton}>
-                        {room.status === "active" ? "Maintenance" : "Reopen"}
-                      </button>
-                      <button type="button" disabled={busy} onClick={() => handleDelete(room)} className={secondaryButton}>
-                        Delete
-                      </button>
+                    <div className="font-semibold text-stone-950">{room.name}</div>
+                    <div className="text-sm text-stone-600">
+                      {[room.building !== room.campus ? room.building : "", `Floor ${room.floor}`]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </div>
                   </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
+                  <td data-label="Seats" className={`${cell} whitespace-nowrap`}>
+                    {room.capacity} seats
+                  </td>
+                  <td data-label="Facilities" className={cell}>
+                    <div className="flex flex-wrap gap-1">
+                      {FACILITIES.filter(({ key }) => room[key]).map(({ label }) => (
+                        <span key={label} className="rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-700">
+                          {label}
+                        </span>
+                      ))}
+                      {!FACILITIES.some(({ key }) => room[key]) && (
+                        <span className="text-sm text-stone-500">None listed</span>
+                      )}
+                    </div>
+                  </td>
+                  <td data-label="Status" className={cell}>
+                    <span className={badge(room.status === "active" ? "mint" : "butter")}>
+                      {room.status === "active" ? "Active" : "Maintenance"}
+                    </span>
+                  </td>
+                  {isAdmin && (
+                    <td className={cell}>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button type="button" disabled={busy} onClick={() => openForm(room)} className={smallButton}>
+                          Edit
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => toggleStatus(room)} className={smallButton}>
+                          {room.status === "active" ? "Maintenance" : "Reopen"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleDelete(room)}
+                          className={`${smallButton} !text-rose-700 hover:!bg-rose-50`}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          ))}
         </table>
         <DataState
           loading={rooms.loading}
           error={rooms.error}
-          empty={rooms.data?.length === 0}
-          emptyText="No rooms yet."
+          empty={rooms.data !== null && campusGroups.length === 0}
+          emptyText={rooms.data?.length ? "No rooms match." : "No rooms yet."}
           onRetry={rooms.reload}
         />
       </div>

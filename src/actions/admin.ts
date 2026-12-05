@@ -1,5 +1,7 @@
 "use server";
 
+import { shortClassName } from "@/lib/class-names";
+import { lecturerKey } from "@/lib/class-periods";
 import { clubTakenMessage, findClubOwner } from "@/lib/firebase/club-accounts";
 import {
   COLLECTIONS,
@@ -403,8 +405,15 @@ export async function getTimetableForDate(filters: {
       sessions.push({
         id: s.id,
         source: "class_schedule",
-        title: s.course_title,
-        subtitle: `${s.batch} • ${s.lecturer_name}`,
+        title: shortClassName(s.course_title),
+        // Leave out placeholders such as "-" for no batch.
+        subtitle: [
+          s.course_code,
+          /^[-–\s]*$/.test(s.batch) ? "" : s.batch,
+          lecturerKey(s.lecturer_name) ? s.lecturer_name : "Lecturer TBA",
+        ]
+          .filter(Boolean)
+          .join(" · "),
         campus: s.campus,
         room_id: s.room_id,
         room_name: s.room_name,

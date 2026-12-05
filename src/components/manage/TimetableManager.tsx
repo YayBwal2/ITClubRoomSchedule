@@ -29,6 +29,7 @@ import {
   inputClass,
   primaryButton,
   secondaryButton,
+  smallButton,
   useAction,
   useCurrentUser,
   useServerData,
@@ -252,8 +253,7 @@ export default function TimetableManager() {
     day,
     items: visible?.filter((c) => weekdayOf(c) === day) ?? [],
   })).filter((group) => group.items.length > 0);
-  const smallButton =
-    "whitespace-nowrap rounded-full border border-stone-300 bg-white px-3 py-1 text-xs font-medium text-stone-800 hover:bg-stone-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
+
 
   const openForm = (target: ClassSchedule | "new") => {
     setEditing(target);

@@ -19,6 +19,9 @@ export const primaryButton =
   "px-3 py-2 rounded-full text-sm font-semibold text-white bg-[#DE0808] hover:bg-[#C20707] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
 export const secondaryButton =
   "px-3 py-2 rounded-full text-sm text-stone-800 bg-white border border-stone-300 hover:bg-stone-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
+/** Compact buttons for actions on each row of a list. */
+export const smallButton =
+  "whitespace-nowrap rounded-full border border-stone-300 bg-white px-3 py-1 text-xs font-medium text-stone-800 hover:bg-stone-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
 export const cardClass = "bg-white rounded-2xl border border-line";
 export const headCell = "py-3 px-4 text-left font-semibold";
 export const cell = "py-3 px-4 align-top";
