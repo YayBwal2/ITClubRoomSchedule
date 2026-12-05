@@ -24,6 +24,8 @@ export interface ImportRow {
   sheet: string;
   /** The room's name as written in the sheet */
   sheetRoom: string;
+  /** Seats, from the sheet's student count or a number after the room's name */
+  roomCapacity: number | null;
   day_of_week: Weekday;
   /** "HH:MM" */
   start_time: string;
@@ -380,6 +382,12 @@ export function parseTimetableWorkbook(sheets: WorkbookSheet[], today: string): 
           .filter((text) => !readWeekday(text) && /[a-z]/i.test(text) && text.length <= 60)
           .pop();
         if (!roomCell) continue;
+        // "Number of Students" sits in its own column, or after the name: "Room- 1 (1st Floor)(56)".
+        const capacityText = cellsIn(row)
+          .filter((c) => c.col < firstTimeCol)
+          .map((c) => (typeof c.value === "number" ? String(c.value) : c.value.match(/\(\s*(\d+)\s*\)/)?.[1]))
+          .find((v) => v && Number(v) >= 1 && Number(v) <= 2000 && Number.isInteger(Number(v)));
+        const roomCapacity = capacityText ? Number(capacityText) : null;
 
         for (const cell of cellsIn(row).filter((c) => c.col >= firstTimeCol)) {
           if (typeof cell.value !== "string") continue;
@@ -421,6 +429,7 @@ export function parseTimetableWorkbook(sheets: WorkbookSheet[], today: string): 
             const base = {
               sheet: sheet.name,
               sheetRoom: roomCell,
+              roomCapacity,
               start_time: clock(start),
               end_time: clock(end),
               course_code: readCourseCode(part),
@@ -493,6 +502,12 @@ export function guessCampus(sheetName: string, campuses: string[]): string {
       return name.length > 0 && (sheet.includes(name) || name.includes(sheet));
     }) ?? ""
   );
+}
+
+/** The floor written in a room's name, as in "Room- 1 (1st Floor)" or "4th Floor", or 1. */
+export function floorOf(sheetRoom: string): number {
+  const match = sheetRoom.match(/(\d{1,2})\s*(?:st|nd|rd|th)\s*floor/i);
+  return match ? Number(match[1]) : 1;
 }
 
 /** The app's room that a room name in the sheet most likely means, or "". */

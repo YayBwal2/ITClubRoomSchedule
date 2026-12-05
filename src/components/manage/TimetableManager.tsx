@@ -307,8 +307,10 @@ export default function TimetableManager() {
       {canEdit && importing && (
         <TimetableImport
           rooms={rooms.data ?? []}
+          canAddRooms={isAdmin}
           onClose={() => setImporting(false)}
           onSaved={classes.reload}
+          onRoomAdded={rooms.reload}
         />
       )}
 

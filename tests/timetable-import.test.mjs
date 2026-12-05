@@ -102,6 +102,10 @@ test("files that are not workbooks are refused", () => {
 test("a weekly class takes its room, weekday, span times and date range", () => {
   const [row] = find(read(), "DCBM B-31");
   assert.equal(row.sheetRoom, "Room- 1 (1st Floor)");
+  assert.equal(row.roomCapacity, 56);
+  assert.equal(T.floorOf(row.sheetRoom), 1);
+  assert.equal(T.floorOf("4th Floor"), 4);
+  assert.equal(T.floorOf("Studio Room"), 1);
   assert.equal(row.day_of_week, "Monday");
   // Merged over three slots: 9:00 until the 2 PM column (the "11:30 PM" header means 11:30 AM).
   assert.deepEqual([row.start_time, row.end_time, row.timeFrom], ["09:00", "14:00", "columns"]);

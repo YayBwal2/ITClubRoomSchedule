@@ -3,9 +3,11 @@
 import { useMemo, useRef, useState } from "react";
 import { previewTimetableImport } from "@/actions/timetable-import";
 import { createClassSchedule } from "@/actions/schedules";
+import { createRoom } from "@/actions/rooms";
 import {
   ImportPreview,
   ImportRow,
+  floorOf,
   guessCampus,
   guessRoom,
   weekdayOf,
@@ -24,7 +26,7 @@ import {
   secondaryButton,
 } from "@/components/manage/shared";
 
-type Filter = "ticked" | "check" | "all";
+type Filter = "ticked" | "noroom" | "check" | "all";
 type Outcome = { ok: true } | { ok: false; error: string };
 
 const NETWORK_ERROR = "Could not reach the server. Check your connection and try again.";
@@ -35,13 +37,18 @@ const roomKey = (row: Pick<ImportRow, "sheet" | "sheetRoom">) => `${row.sheet}|$
  * then save the ticked ones one by one through the normal class checks.
  */
 export default function TimetableImport({
-  rooms,
+  rooms: savedRooms,
+  canAddRooms,
   onClose,
   onSaved,
+  onRoomAdded,
 }: {
   rooms: Room[];
+  /** Admins may add a room the sheet uses but the app does not have yet. */
+  canAddRooms: boolean;
   onClose: () => void;
   onSaved: () => void;
+  onRoomAdded: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const stopRef = useRef(false);
@@ -54,6 +61,18 @@ export default function TimetableImport({
   const [filter, setFilter] = useState<Filter>("ticked");
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  // Rooms added from here, shown at once without reading the file again.
+  const [addedRooms, setAddedRooms] = useState<Room[]>([]);
+  // The "add as a new room" form that is open, by sheet room, and its draft.
+  // `at` is where it was opened, so it shows once, not on every row of that room.
+  const [adding, setAdding] = useState<{ key: string; at: string; name: string; capacity: string } | null>(null);
+  const [addError, setAddError] = useState<{ key: string; text: string } | null>(null);
+  const [addBusy, setAddBusy] = useState(false);
+  // Once the page reloads its rooms, an added room is in both lists: keep one.
+  const rooms = useMemo(
+    () => [...savedRooms, ...addedRooms.filter((a) => !savedRooms.some((r) => r.id === a.id))],
+    [savedRooms, addedRooms]
+  );
 
   const campuses = useMemo(() => [...new Set(rooms.map((r) => r.campus))].sort(), [rooms]);
   const roomById = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
@@ -96,6 +115,131 @@ export default function TimetableImport({
     return chosen ? roomById.get(chosen) : undefined;
   };
 
+  const addRoom = async (row: ImportRow) => {
+    if (!adding) return;
+    const key = roomKey(row);
+    const campus = campusOf[row.sheet];
+    const capacity = Number(adding.capacity);
+    if (!adding.name.trim()) {
+      setAddError({ key, text: "Give the room a name." });
+      return;
+    }
+    if (!Number.isInteger(capacity) || capacity < 1) {
+      setAddError({ key, text: "Seats must be a whole number of 1 or more." });
+      return;
+    }
+    setAddBusy(true);
+    setAddError(null);
+    try {
+      const res = await createRoom({
+        name: adding.name.trim(),
+        campus,
+        building: campus,
+        floor: floorOf(row.sheetRoom),
+        capacity,
+        has_projector: false,
+        has_ac: false,
+        has_whiteboard: false,
+        status: "active",
+      });
+      if (!res.success || !res.data) {
+        setAddError({ key, text: res.error || "The room could not be added." });
+        return;
+      }
+      const room = res.data;
+      setAddedRooms((all) => [...all, room]);
+      setRoomOverride((all) => ({ ...all, [key]: room.id }));
+      setAdding(null);
+      onRoomAdded();
+    } catch {
+      setAddError({ key, text: NETWORK_ERROR });
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
+  /**
+   * Pick the app's room for one of the sheet's room names, or add it as a new
+   * room. Every class in that sheet room follows the choice.
+   */
+  const roomChoice = (row: ImportRow, at: string, compact = false) => {
+    const key = roomKey(row);
+    const campus = campusOf[row.sheet];
+    if (!campus) {
+      return <p className="text-sm text-rose-700">Choose the campus for this sheet in step 1 first.</p>;
+    }
+    const campusRooms = rooms.filter((r) => r.campus === campus);
+    const value = roomOverride[key] ?? guessRoom(row.sheetRoom, campusRooms);
+    const open = adding?.at === at;
+    return (
+      <div className="space-y-2">
+        <select
+          className={`${inputClass} ${value ? "" : "!border-rose-400"}`}
+          value={value}
+          disabled={progress !== null}
+          aria-label={`App room for “${row.sheetRoom}”`}
+          onChange={(e) => setRoomOverride({ ...roomOverride, [key]: e.target.value })}
+        >
+          <option value="">{compact ? "Choose a room" : "Not in the app (skip these)"}</option>
+          {campusRooms.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+        {!value && canAddRooms && adding?.key !== key && (
+          <button
+            type="button"
+            className={`${secondaryButton} !text-xs`}
+            onClick={() => {
+              setAddError(null);
+              setAdding({ key, at, name: row.sheetRoom, capacity: String(row.roomCapacity ?? "") });
+            }}
+          >
+            Add “{row.sheetRoom}” as a new room
+          </button>
+        )}
+        {open && (
+          <div className="space-y-2 rounded-xl border border-line bg-stone-50 p-3">
+            <Field label={`New room in ${campus}`}>
+              <input
+                className={inputClass}
+                value={adding.name}
+                maxLength={60}
+                onChange={(e) => setAdding({ ...adding, name: e.target.value })}
+              />
+            </Field>
+            <Field label="Seats">
+              <input
+                type="number"
+                min={1}
+                className={`${inputClass} !w-28`}
+                value={adding.capacity}
+                onChange={(e) => setAdding({ ...adding, capacity: e.target.value })}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={primaryButton} disabled={addBusy} onClick={() => addRoom(row)}>
+                {addBusy ? "Adding..." : "Add room"}
+              </button>
+              <button type="button" className={secondaryButton} onClick={() => setAdding(null)}>
+                Cancel
+              </button>
+            </div>
+            <p className="text-xs text-stone-500">
+              Floor {floorOf(row.sheetRoom)}. Projector, air conditioning and other details can be set later on the Rooms page.
+            </p>
+          </div>
+        )}
+        {addError?.key === key && open && (
+          <p role="alert" className="text-xs text-rose-700">
+            {addError.text}
+          </p>
+        )}
+      </div>
+    );
+  };
+
   const update = (id: string, change: Partial<ImportRow>) =>
     setRows((all) => all.map((r) => (r.id === id ? { ...r, ...change } : r)));
 
@@ -109,7 +253,13 @@ export default function TimetableImport({
   const ticked = rows.filter((r) => r.include && !outcomes[r.id]?.ok);
   const missingRoom = ticked.filter((r) => !roomFor(r)).length;
   const shown = rows.filter((r) =>
-    filter === "ticked" ? r.include : filter === "check" ? r.warnings.length > 0 : true
+    filter === "ticked"
+      ? r.include
+      : filter === "noroom"
+        ? r.include && !roomFor(r)
+        : filter === "check"
+          ? r.warnings.length > 0
+          : true
   );
 
   const save = async () => {
@@ -193,7 +343,6 @@ export default function TimetableImport({
           <div className="space-y-3">
             <h3 className="text-base font-semibold text-stone-950">1. Match the rooms</h3>
             {sheetRooms.map(({ sheet, names }) => {
-              const campusRooms = rooms.filter((r) => r.campus === campusOf[sheet]);
               return (
                 <div key={sheet} className="rounded-2xl border border-line p-4">
                   <div className="flex flex-wrap items-end gap-3">
@@ -211,27 +360,14 @@ export default function TimetableImport({
                       </select>
                     </Field>
                   </div>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {names.map((name) => {
-                      const key = `${sheet}|${name}`;
-                      const value =
-                        roomOverride[key] ?? guessRoom(name, campusRooms);
+                      const sample = rows.find((r) => r.sheet === sheet && r.sheetRoom === name) as ImportRow;
                       return (
-                        <label key={key} className="block">
+                        <div key={name}>
                           <span className="mb-1 block text-xs text-stone-600">“{name}” is</span>
-                          <select
-                            className={`${inputClass} ${value ? "" : "!border-rose-400"}`}
-                            value={value}
-                            onChange={(e) => setRoomOverride({ ...roomOverride, [key]: e.target.value })}
-                          >
-                            <option value="">Not in the app (skip these)</option>
-                            {campusRooms.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                          {roomChoice(sample, `sheet:${roomKey(sample)}`)}
+                        </div>
                       );
                     })}
                   </div>
@@ -239,7 +375,9 @@ export default function TimetableImport({
               );
             })}
             <p className="text-xs text-stone-500">
-              A room that is not in the app yet can be added on the Rooms page, then read the file again.
+              {canAddRooms
+                ? "A room the app does not have yet can be added here. Your checks below are kept."
+                : "Ask an Admin to add any room the app does not have yet, then read the file again."}
             </p>
           </div>
 
@@ -250,6 +388,7 @@ export default function TimetableImport({
                 {(
                   [
                     ["ticked", `Ticked (${rows.filter((r) => r.include).length})`],
+                    ["noroom", `No room (${rows.filter((r) => r.include && !roomFor(r)).length})`],
                     ["check", `Needs checking (${rows.filter((r) => r.warnings.length).length})`],
                     ["all", `All (${rows.length})`],
                   ] as [Filter, string][]
@@ -333,9 +472,15 @@ export default function TimetableImport({
                           {room ? (
                             <span className="text-stone-900">{room.name}</span>
                           ) : (
-                            <span className="text-rose-700">No room matched</span>
+                            <>
+                              <span className="mb-1 block text-rose-700">No room matched</span>
+                              {!locked && roomChoice(row, row.id, true)}
+                            </>
                           )}
-                          <span className="block text-xs text-stone-500">Sheet: {row.sheetRoom}</span>
+                          <span className="mt-1 block text-xs text-stone-500">
+                            Sheet: {row.sheetRoom}
+                            {!room && " · your choice applies to every class in this room"}
+                          </span>
                         </td>
                         <td data-label="Day and time" className={cell}>
                           <span className="block text-stone-900">
@@ -447,7 +592,14 @@ export default function TimetableImport({
                 {missingRoom > 0 && (
                   <p className="text-sm text-rose-700">
                     {missingRoom} ticked {missingRoom === 1 ? "class has" : "classes have"} no room and
-                    will be skipped.
+                    will be skipped.{" "}
+                    <button
+                      type="button"
+                      className="font-semibold underline underline-offset-2 cursor-pointer"
+                      onClick={() => setFilter("noroom")}
+                    >
+                      Show them
+                    </button>
                   </p>
                 )}
                 {(savedCount > 0 || failedCount > 0) && (
