@@ -45,3 +45,6 @@ serviceAccountKey.json
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Old club names saved by `npm run relabel:clubs -- --apply`
+relabel-backup-*.json

@@ -32,3 +32,29 @@ export async function findClubOwner(
 export function clubTakenMessage(club: string, owner: { full_name: string; email: string }) {
   return `"${club}" already has a coordinator account (${owner.full_name}, ${owner.email}). Each club has one account.`;
 }
+
+/**
+ * Put every request made from a coordinator account under that account's club.
+ * Requests made before one-account-per-club carry whatever name was typed then
+ * ("MM" for "IT Club"). Only the club name changes. Returns how many changed.
+ */
+export async function relabelClubRequests(
+  db: Firestore,
+  coordinatorId: string,
+  club: string
+): Promise<number> {
+  const name = club.trim();
+  if (!name) return 0;
+  const snap = await db
+    .collection(COLLECTIONS.ACTIVITY_PROPOSALS)
+    .where("coordinator_id", "==", coordinatorId)
+    .get();
+  const stale = snap.docs.filter((doc) => doc.data().club_name !== name);
+  // A batch holds at most 500 writes.
+  for (let i = 0; i < stale.length; i += 400) {
+    const batch = db.batch();
+    for (const doc of stale.slice(i, i + 400)) batch.update(doc.ref, { club_name: name });
+    await batch.commit();
+  }
+  return stale.length;
+}

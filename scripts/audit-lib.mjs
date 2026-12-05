@@ -82,3 +82,18 @@ export function findProblems({ profiles, proposals, schedules }, today) {
 
   return { doubleBookings, hiddenTimes, selfCreated };
 }
+
+/**
+ * Requests whose club name differs from their coordinator account's club, as
+ * { id, title, from, to }. Requests by Admins or accounts with no club are left alone.
+ */
+export function planClubRelabels({ profiles, proposals }) {
+  const clubOf = new Map(
+    profiles
+      .filter((p) => p.role === "coordinator" && String(p.club_name ?? "").trim())
+      .map((p) => [p.id, String(p.club_name).trim()])
+  );
+  return proposals
+    .filter((p) => clubOf.has(p.coordinator_id) && p.club_name !== clubOf.get(p.coordinator_id))
+    .map((p) => ({ id: p.id, title: p.title, from: p.club_name ?? "", to: clubOf.get(p.coordinator_id) }));
+}

@@ -84,3 +84,19 @@ test("a coordinator's request always carries their own club", async () => {
   globalThis.__actor.profile.club_name = null;
   fails(await B.createActivityProposal({ title: "Chess night", club_name: "Any", description: "Games", expected_attendees: 10, room_id: "rclub", activity_date: FUT, start_time: "11:00", end_time: "12:00" }), /no club yet/);
 });
+
+test("a club's requests follow its account's club name", async () => {
+  col("activity_proposals").set("p-old", { title: "Old request", club_name: "CC", coordinator_id: "u-chess", status: "approved" });
+  col("activity_proposals").set("p-mine", { title: "Mine", club_name: "Chess Club", coordinator_id: "u-chess", status: "pending" });
+  col("activity_proposals").set("p-other", { title: "Theirs", club_name: "Music Club", coordinator_id: "u-music", status: "pending" });
+  ok(await P.adminSetClubName("u-chess", "Chess & Go Club"));
+  assert.equal(get("activity_proposals", "p-old").club_name, "Chess & Go Club");
+  assert.equal(get("activity_proposals", "p-mine").club_name, "Chess & Go Club");
+  assert.equal(get("activity_proposals", "p-other").club_name, "Music Club");
+
+  // An account made a coordinator brings its old requests under its club too.
+  col("profiles").set("u-new", { role: "sse", club_name: "Drama Club", is_active: true });
+  col("activity_proposals").set("p-drama", { title: "Play", club_name: "DC", coordinator_id: "u-new", status: "pending" });
+  ok(await P.adminUpdateUserRole("u-new", "coordinator"));
+  assert.equal(get("activity_proposals", "p-drama").club_name, "Drama Club");
+});

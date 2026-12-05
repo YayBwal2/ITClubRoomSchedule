@@ -7,7 +7,7 @@ import {
 } from "@/lib/firebase/collections";
 import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import { writeAuditLogInTransaction } from "@/lib/firebase/overlap";
-import { clubTakenMessage, findClubOwner } from "@/lib/firebase/club-accounts";
+import { clubTakenMessage, findClubOwner, relabelClubRequests } from "@/lib/firebase/club-accounts";
 import { isRateLimited } from "@/lib/rate-limit";
 import { SSE_DUTIES } from "@/lib/permissions";
 import { Profile, SseDuty, UserRole } from "@/types/database";
@@ -146,7 +146,7 @@ export async function adminUpdateUserRole(
     }
     const targetRef = db.collection(COLLECTIONS.PROFILES).doc(targetUserId);
 
-    await db.runTransaction(async (tx) => {
+    const clubName = await db.runTransaction(async (tx) => {
       const snap = await tx.get(targetRef);
       if (!snap.exists) throw new Error("Target profile not found.");
       if (role === "coordinator" && snap.data()?.role !== "coordinator") {
@@ -174,7 +174,9 @@ export async function adminUpdateUserRole(
           ...(isActive === undefined ? {} : { is_active: isActive }),
         },
       });
+      return String(snap.data()?.club_name ?? "").trim();
     });
+    if (role === "coordinator") await relabelClubRequests(db, targetUserId, clubName);
 
     return { success: true, error: null };
   } catch (err) {
@@ -198,7 +200,7 @@ export async function adminSetClubName(
     }
     const targetRef = db.collection(COLLECTIONS.PROFILES).doc(targetUserId);
 
-    await db.runTransaction(async (tx) => {
+    const isCoordinator = await db.runTransaction(async (tx) => {
       const snap = await tx.get(targetRef);
       if (!snap.exists) throw new Error("Target profile not found.");
       if (snap.data()?.role === "coordinator") {
@@ -215,7 +217,10 @@ export async function adminSetClubName(
         actor_role: actor.role,
         details: { club_name: club },
       });
+      return snap.data()?.role === "coordinator";
     });
+    // The club's requests follow its new name.
+    if (isCoordinator && club) await relabelClubRequests(db, targetUserId, club);
     return { success: true, error: null };
   } catch (err) {
     return { success: false, error: errorMessage(err, "Failed to change the club") };

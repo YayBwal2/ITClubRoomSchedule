@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findProblems, toMinutes } from "../scripts/audit-lib.mjs";
+import { findProblems, planClubRelabels, toMinutes } from "../scripts/audit-lib.mjs";
 
 test("reads both time formats", () => {
   assert.equal(toMinutes("14:30"), 870);
@@ -22,4 +22,21 @@ test("finds double-bookings, hidden times and self-created profiles", () => {
   assert.equal(found.doubleBookings.length, 2);
   assert.equal(found.hiddenTimes.length, 1);
   assert.equal(found.selfCreated.length, 1);
+});
+
+test("plans relabelling old requests to their account's club", () => {
+  const profiles = [
+    { id: "c1", role: "coordinator", club_name: "IT Club" },
+    { id: "c2", role: "coordinator", club_name: "" },
+    { id: "a1", role: "admin", club_name: "Office" },
+  ];
+  const proposals = [
+    { id: "p1", title: "Myanmar Culture", club_name: "MM", coordinator_id: "c1" },
+    { id: "p2", title: "Testing", club_name: "IT Club", coordinator_id: "c1" },
+    { id: "p3", title: "No club yet", club_name: "X", coordinator_id: "c2" },
+    { id: "p4", title: "By an Admin", club_name: "Y", coordinator_id: "a1" },
+  ];
+  assert.deepEqual(planClubRelabels({ profiles, proposals }), [
+    { id: "p1", title: "Myanmar Culture", from: "MM", to: "IT Club" },
+  ]);
 });

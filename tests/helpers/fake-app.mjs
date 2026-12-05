@@ -40,6 +40,13 @@ const makeQuery = (c, filters = [], order = null, max = Infinity) => ({
 });
 const db = {
   collection: (c) => makeQuery(c),
+  batch: () => {
+    const writes = [];
+    return {
+      update: (r, d) => { noUndef(d); writes.push(() => { assert(col(r.c).has(r.id)); col(r.c).set(r.id, { ...col(r.c).get(r.id), ...clone(d) }); }); },
+      commit: async () => { writes.forEach((w) => w()); },
+    };
+  },
   runTransaction: async (fn) => {
     const writes = [];
     const tx = {
