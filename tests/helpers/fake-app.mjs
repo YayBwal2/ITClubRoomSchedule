@@ -28,14 +28,15 @@ const noUndef = (v, p="") => { if (v === undefined) throw new Error("undefined v
 export const col = (name) => (store[name] ??= new Map());
 const snapOf = (ref) => { const d = col(ref.c).get(ref.id); return { id: ref.id, ref, exists: !!d, data: () => d && clone(d) }; };
 const makeRef = (c, id) => ({ c, id, get: async function () { return snapOf(this); } });
-const makeQuery = (c, filters = [], order = null) => ({
+const makeQuery = (c, filters = [], order = null, max = Infinity) => ({
   doc: (id) => { if (id !== undefined && (!id || id.includes("/"))) throw new Error("bad doc path"); return makeRef(c, id ?? "auto" + ++auto); },
-  where: (f, op, v) => { assert.equal(op, "=="); assert.notEqual(v, undefined); return makeQuery(c, [...filters, [f, v]], order); },
-  orderBy: (f, dir = "asc") => makeQuery(c, filters, [f, dir]),
+  where: (f, op, v) => { assert.equal(op, "=="); assert.notEqual(v, undefined); return makeQuery(c, [...filters, [f, v]], order, max); },
+  orderBy: (f, dir = "asc") => makeQuery(c, filters, [f, dir], max),
+  limit: (n) => makeQuery(c, filters, order, n),
   get: async () => { let docs = [...col(c).keys()].map((id) => snapOf(makeRef(c, id)))
       .filter((s) => filters.every(([f, v]) => s.data()[f] === v));
     if (order) docs.sort((a, b) => { const x = a.data()[order[0]], y = b.data()[order[0]]; return (x < y ? -1 : x > y ? 1 : 0) * (order[1] === "desc" ? -1 : 1); });
-    return { docs }; },
+    return { docs: docs.slice(0, max) }; },
 });
 const db = {
   collection: (c) => makeQuery(c),

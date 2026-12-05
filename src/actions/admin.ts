@@ -528,10 +528,8 @@ export async function cancelClassSchedule(
         });
       }
 
-      tx.update(ref, {
-        status: "cancelled",
-        ...buildAuditUpdateFields(actor.uid),
-      });
+      const audit = buildAuditUpdateFields(actor.uid);
+      tx.update(ref, { status: "cancelled", ...audit });
       writeAuditLogInTransaction(tx, db, {
         collection: "class_schedules",
         document_id: scheduleId,
@@ -543,6 +541,7 @@ export async function cancelClassSchedule(
           course_code: schedule.course_code,
           day_of_week: schedule.day_of_week,
         },
+        after_updated_at: audit.updated_at,
       });
     });
 
@@ -685,10 +684,8 @@ async function changeSkippedDate(
         }
       }
 
-      tx.update(ref, {
-        skipped_dates: [...skipped].sort(),
-        ...buildAuditUpdateFields(actor.uid),
-      });
+      const audit = buildAuditUpdateFields(actor.uid);
+      tx.update(ref, { skipped_dates: [...skipped].sort(), ...audit });
       writeAuditLogInTransaction(tx, db, {
         collection: "class_schedules",
         document_id: scheduleId,
@@ -696,6 +693,7 @@ async function changeSkippedDate(
         actor_id: actor.uid,
         actor_role: actor.role,
         details: { [change === "skip" ? "skipped_date" : "restored_date"]: date },
+        after_updated_at: audit.updated_at,
       });
     });
 

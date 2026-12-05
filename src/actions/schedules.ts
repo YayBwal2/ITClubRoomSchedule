@@ -368,6 +368,7 @@ export async function createClassSchedule(
           day_of_week: schedule.day_of_week,
           replaces_class_ids: replaces,
         },
+        after_updated_at: schedule.updated_at,
       });
 
       return schedule;
@@ -571,6 +572,7 @@ export async function updateClassSchedule(
         else if (key in current || key in stored) stored[key] = FieldValue.delete();
       }
 
+      const audit = buildAuditUpdateFields(actor.uid);
       tx.update(docRef, {
         ...stored,
         // Keep the copied room details in step with the room itself.
@@ -578,7 +580,7 @@ export async function updateClassSchedule(
         day_of_week: nextDay,
         start_minutes: nextStart,
         end_minutes: nextEnd,
-        ...buildAuditUpdateFields(actor.uid),
+        ...audit,
       });
 
       writeAuditLogInTransaction(tx, db, {
@@ -588,6 +590,9 @@ export async function updateClassSchedule(
         actor_id: actor.uid,
         actor_role: actor.role,
         details: { changes },
+        // Kept so History can undo this edit.
+        before: { ...current },
+        after_updated_at: audit.updated_at,
       });
     });
 

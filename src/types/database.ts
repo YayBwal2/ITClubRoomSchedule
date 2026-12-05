@@ -191,5 +191,12 @@ export interface AuditLog {
   actor_id: string;
   actor_role: UserRole | "system";
   details?: Record<string, unknown>;
+  /** Class edits: the class as it was before, so the change can be undone */
+  before?: Record<string, unknown>;
+  /** The record's updated_at after this change; undo only while it still matches */
+  after_updated_at?: string;
+  /** Set when this change was undone */
+  undone_at?: string;
+  undone_by?: string;
   created_at: string;
 }

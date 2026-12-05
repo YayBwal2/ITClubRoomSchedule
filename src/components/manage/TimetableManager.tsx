@@ -35,6 +35,8 @@ import {
 } from "@/components/manage/shared";
 import { badge } from "@/lib/ui";
 import TimetableImport from "@/components/manage/TimetableImport";
+import ClassHistory from "@/components/manage/ClassHistory";
+import { pillTab } from "@/lib/ui";
 
 const DAYS: DayOfWeek[] = [
   "Monday",
@@ -114,6 +116,10 @@ export default function TimetableManager() {
   const [editing, setEditing] = useState<ClassSchedule | "new" | null>(null);
   const [campus, setCampus] = useState("");
   const [importing, setImporting] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  // Show only active classes with no lecturer yet (TBA), to fill them in.
+  const [needsLecturer, setNeedsLecturer] = useState(false);
+  const [lecturerDraft, setLecturerDraft] = useState<Record<string, string>>({});
   // The weekly class whose "skip a date" box is open.
   const [skipping, setSkipping] = useState<{ id: string; date: string } | null>(
     null
@@ -125,6 +131,26 @@ export default function TimetableManager() {
   const lecturers = [
     ...new Set(classes.data?.map((c) => c.lecturer_name.trim()) ?? []),
   ].sort();
+  const realLecturers = lecturers.filter((name) => lecturerKey(name));
+  const missingLecturer = (c: ClassSchedule) =>
+    c.status !== "cancelled" && !lecturerKey(c.lecturer_name);
+  const tbaCount = classes.data?.filter(missingLecturer).length ?? 0;
+
+  const saveLecturer = async (item: ClassSchedule) => {
+    const name = (lecturerDraft[item.id] ?? "").trim();
+    if (!name) return;
+    const saved = await run(
+      () => updateClassSchedule(item.id, { lecturer_name: name }),
+      () => `${name} now teaches ${item.course_title}.`
+    );
+    if (saved) {
+      setLecturerDraft((all) => {
+        const rest = { ...all };
+        delete rest[item.id];
+        return rest;
+      });
+    }
+  };
 
   /** What already uses a period, for the room, day and teacher in the form. */
   const periodStatus = (start: string, end: string): string => {
@@ -164,7 +190,9 @@ export default function TimetableManager() {
   };
 
   const campuses = [...new Set(classes.data?.map((c) => c.campus) ?? [])].sort();
-  const visible = classes.data?.filter((c) => !campus || c.campus === campus);
+  const visible = classes.data?.filter(
+    (c) => (!campus || c.campus === campus) && (!needsLecturer || missingLecturer(c))
+  );
 
   const openForm = (target: ClassSchedule | "new") => {
     setEditing(target);
@@ -291,6 +319,21 @@ export default function TimetableManager() {
             Import from spreadsheet
           </button>
         )}
+        {canEdit && !showHistory && (
+          <button type="button" onClick={() => setShowHistory(true)} className={secondaryButton}>
+            History
+          </button>
+        )}
+        {(tbaCount > 0 || needsLecturer) && (
+          <button
+            type="button"
+            aria-pressed={needsLecturer}
+            onClick={() => setNeedsLecturer(!needsLecturer)}
+            className={`${pillTab(needsLecturer)} border border-line`}
+          >
+            Needs a lecturer ({tbaCount})
+          </button>
+        )}
         <select
           aria-label="Filter by campus"
           className={`${inputClass} !w-auto`}
@@ -303,6 +346,22 @@ export default function TimetableManager() {
           ))}
         </select>
       </div>
+
+      {canEdit && showHistory && (
+        <ClassHistory onClose={() => setShowHistory(false)} onChanged={classes.reload} />
+      )}
+
+      {needsLecturer && (
+        <p className="text-sm text-stone-700">
+          These classes have no lecturer (TBA), so the app cannot check that a lecturer is in only one
+          room at a time. Type a name and press Save; the lecturer clash check runs when you do.
+        </p>
+      )}
+      <datalist id="lecturer-options">
+        {realLecturers.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
 
       {canEdit && importing && (
         <TimetableImport
@@ -512,6 +571,33 @@ export default function TimetableManager() {
                   <td className={cell}>
                     <div className="font-semibold">{item.course_title}</div>
                     {item.course_code} • {item.batch} • {item.lecturer_name}
+                    {canEdit && needsLecturer && missingLecturer(item) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <input
+                          list="lecturer-options"
+                          maxLength={120}
+                          placeholder="Lecturer's name"
+                          aria-label={`Lecturer for ${item.course_title}`}
+                          className={`${inputClass} !w-56`}
+                          value={lecturerDraft[item.id] ?? ""}
+                          onChange={(e) => setLecturerDraft({ ...lecturerDraft, [item.id]: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void saveLecturer(item);
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || !(lecturerDraft[item.id] ?? "").trim()}
+                          onClick={() => saveLecturer(item)}
+                          className={primaryButton}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
                   </td>
                   <td data-label="When" className={cell}>
                     {item.date ? `${item.date} (${item.day_of_week})` : `Every ${item.day_of_week}`}
@@ -658,7 +744,7 @@ export default function TimetableManager() {
           loading={classes.loading}
           error={classes.error}
           empty={visible?.length === 0}
-          emptyText="No classes found."
+          emptyText={needsLecturer ? "Every active class has a lecturer." : "No classes found."}
           onRetry={classes.reload}
         />
       </div>
