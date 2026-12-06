@@ -1,0 +1,17 @@
+rules_version = '2';
+
+// The browser never reads or writes Firestore. Every read and write goes
+// through the app's server (Server Actions), which uses the Firebase Admin SDK.
+// The Admin SDK is not limited by these rules, and the server checks who is
+// signed in, their role, clashes and audit logging itself.
+//
+// So browsers get no access at all. The web API key in the app is public by
+// design; with these rules it cannot be used to read or change any data, even
+// by someone who signs up for an account on their own.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

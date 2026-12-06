@@ -1,26 +1,107 @@
 @import "tailwindcss";
 
+/* One motion curve for every transition, settling gently into place */
+@theme {
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  --default-transition-duration: 300ms;
+
+  /* Warm paper, and one soft colour for each kind of booking */
+  --color-paper: #fbf7f0;
+  --color-line: #e8e1d4;
+  --color-brand-soft: #fde3e5;
+  --color-brand-ink: #8f0714;
+  --color-mint: #cdeedd;
+  --color-mint-strong: #b9e6d0;
+  --color-mint-ink: #07533a;
+  --color-lilac: #dcd6f7;
+  --color-lilac-ink: #2f2370;
+  --color-peach: #ffd1c2;
+  --color-peach-ink: #6e1f08;
+  --color-butter: #ffe6a8;
+  --color-butter-ink: #5f3b00;
+  --color-sky-soft: #d6e6fb;
+  --color-sky-ink: #0c3d73;
+  --color-plum: #f3d6ee;
+  --color-plum-ink: #6a1b5c;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fbf7f0;
+  --foreground: #1c1917;
+  color-scheme: light;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: #fbf7f0 !important;
+  color: #1c1917;
+  /* Geist, with Myanmar fonts from the device for Burmese names */
+  font-family: var(--font-geist), "Myanmar Text", "Myanmar Sangam MN",
+    "Noto Sans Myanmar", sans-serif;
+  min-height: 100vh;
+}
+
+/* Text and number polish */
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A visible ring for keyboard users. In the base layer so that a field with its
+   own focus style can switch it off with `outline-none`. */
+@layer base {
+  :where(a, button, input, select, textarea):focus-visible {
+    outline: 2px solid #de0808;
+    outline-offset: 2px;
+  }
+}
+
+/* Buttons move down a pixel when pressed */
+button:not(:disabled):active {
+  translate: 0 1px;
+}
+
+/* Below desktop width, tables marked `stack-table` become one card per row. */
+@media (max-width: 1023px) {
+  .stack-table,
+  .stack-table tbody,
+  .stack-table tr,
+  .stack-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .stack-table thead {
+    display: none;
+  }
+
+  .stack-table tr {
+    padding: 0.75rem 1rem;
+  }
+
+  .stack-table td {
+    padding: 0.3rem 0;
+    text-align: left;
+  }
+
+  .stack-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.125rem;
+    color: #57534e;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
 }
