@@ -34,6 +34,7 @@ import {
   useCurrentUser,
   useServerData,
 } from "@/components/manage/shared";
+import { confirmAction } from "@/components/ConfirmDialog";
 import { badge } from "@/lib/ui";
 import TimetableImport from "@/components/manage/TimetableImport";
 import ClassHistory from "@/components/manage/ClassHistory";
@@ -351,16 +352,29 @@ export default function TimetableManager() {
     if (saved) setSkipping(null);
   };
 
-  const handleCancel = (item: ClassSchedule) => {
-    if (!window.confirm(`Cancel ${item.course_title} (${item.batch})? Its room slot becomes free.`)) return;
+  const handleCancel = async (item: ClassSchedule) => {
+    const yes = await confirmAction({
+      title: `Cancel ${shortClassName(item.course_title)}?`,
+      text: `${item.room_name}, ${item.campus}, becomes free at that time. You can undo this in History.`,
+      action: "Cancel class",
+      keep: "Keep class",
+      danger: true,
+    });
+    if (!yes) return;
     void run(
       () => cancelClassSchedule(item.id),
       () => `${item.course_title} was cancelled.`
     );
   };
 
-  const handleDelete = (item: ClassSchedule) => {
-    if (!window.confirm(`Permanently delete the cancelled class ${item.course_title} (${item.batch})?`)) return;
+  const handleDelete = async (item: ClassSchedule) => {
+    const yes = await confirmAction({
+      title: `Delete ${shortClassName(item.course_title)}?`,
+      text: "This removes the cancelled class from the timetable.",
+      action: "Delete class",
+      danger: true,
+    });
+    if (!yes) return;
     void run(
       () => deleteClassSchedule(item.id),
       () => `${item.course_title} was deleted.`

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { EyeIcon, EyeSlashIcon, UserIcon } from "@phosphor-icons/react";
-import { loadCurrentProfile } from "@/lib/profile-cache";
+import { updateOwnProfile } from "@/actions/profiles";
+import { forgetCurrentProfile, loadCurrentProfile } from "@/lib/profile-cache";
 import {
   changeFirebasePassword,
   signOutAndClearSession,
@@ -44,6 +45,10 @@ export default function ProfilePage() {
   const [showPasswords, setShowPasswords] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
+  // null: not editing. Otherwise the name and phone being typed.
+  const [edit, setEdit] = useState<{ name: string; phone: string } | null>(null);
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [detailsMessage, setDetailsMessage] = useState<Message | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,6 +110,33 @@ export default function ProfilePage() {
     }
   };
 
+  const saveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!edit) return;
+    setSavingDetails(true);
+    setDetailsMessage(null);
+    try {
+      const res = await updateOwnProfile({ full_name: edit.name, phone_number: edit.phone });
+      if (!res.success || !res.data) {
+        setDetailsMessage({ type: "error", text: res.error || "Your details could not be saved." });
+        return;
+      }
+      setProfile(res.data);
+      setEdit(null);
+      setDetailsMessage({ type: "success", text: "Your details were saved." });
+      // Other screens ask for the new name and phone.
+      forgetCurrentProfile();
+      localStorage.setItem("cfss_user_name", res.data.full_name);
+    } catch {
+      setDetailsMessage({
+        type: "error",
+        text: "Could not reach the server. Check your connection and try again.",
+      });
+    } finally {
+      setSavingDetails(false);
+    }
+  };
+
   const handleLogout = async () => {
     await signOutAndClearSession();
     router.push("/login");
@@ -121,9 +153,7 @@ export default function ProfilePage() {
           ? [["Can change", duties || "Nothing (view only)"] as [string, string]]
           : []),
         ...(profile.club_name ? [["Club", profile.club_name] as [string, string]] : []),
-        ...(profile.phone_number
-          ? [["Phone", profile.phone_number] as [string, string]]
-          : []),
+        ["Phone", profile.phone_number || "Not added"],
         ...(profile.created_at
           ? [
               [
@@ -144,7 +174,8 @@ export default function ProfilePage() {
       <header data-animate="rise">
         <h1 className="text-2xl font-bold text-stone-950">Your profile</h1>
         <p className="mt-1 text-sm text-stone-600">
-          Ask an Admin if any of these details are wrong.
+          You can change your name, phone, picture and password. Your email, role
+          and club are set by an Admin.
         </p>
       </header>
 
@@ -180,13 +211,27 @@ export default function ProfilePage() {
                   The picture is saved in this browser only.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className={secondaryButton}
-              >
-                Change picture
-              </button>
+              <div className="flex flex-wrap gap-2">
+                {!edit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailsMessage(null);
+                      setEdit({ name: profile.full_name, phone: profile.phone_number ?? "" });
+                    }}
+                    className={secondaryButton}
+                  >
+                    Edit details
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={secondaryButton}
+                >
+                  Change picture
+                </button>
+              </div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -195,6 +240,66 @@ export default function ProfilePage() {
                 className="hidden"
               />
             </div>
+
+            {detailsMessage && (
+              <p
+                data-animate="notice"
+                role={detailsMessage.type === "error" ? "alert" : "status"}
+                className={`mt-4 rounded-xl border px-3 py-2 text-sm ${
+                  detailsMessage.type === "error"
+                    ? "border-rose-300 bg-rose-50 text-rose-900"
+                    : "border-emerald-300 bg-emerald-50 text-emerald-900"
+                }`}
+              >
+                {detailsMessage.text}
+              </p>
+            )}
+            {edit && (
+              <form
+                onSubmit={saveDetails}
+                className="mt-4 grid gap-3 border-t border-stone-200 pt-4 sm:grid-cols-2"
+              >
+                <label className="block">
+                  <span className="mb-1 block text-sm text-stone-700">Full name</span>
+                  <input
+                    required
+                    autoFocus
+                    maxLength={120}
+                    autoComplete="name"
+                    value={edit.name}
+                    onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+                    className={inputClass}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-sm text-stone-700">Phone (optional)</span>
+                  <input
+                    type="tel"
+                    maxLength={40}
+                    autoComplete="tel"
+                    value={edit.phone}
+                    onChange={(e) => setEdit({ ...edit, phone: e.target.value })}
+                    className={inputClass}
+                  />
+                </label>
+                <div className="flex gap-2 sm:col-span-2">
+                  <button type="submit" disabled={savingDetails} className={primaryButton}>
+                    {savingDetails ? "Saving..." : "Save details"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingDetails}
+                    onClick={() => {
+                      setEdit(null);
+                      setDetailsMessage(null);
+                    }}
+                    className={secondaryButton}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
 
             <dl className="mt-4 divide-y divide-stone-200 border-t border-stone-200 text-sm">
               {details.map(([label, value]) => (

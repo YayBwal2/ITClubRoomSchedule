@@ -32,6 +32,7 @@ import {
   useCurrentUser,
   useServerData,
 } from "@/components/manage/shared";
+import { confirmAction } from "@/components/ConfirmDialog";
 import { badge } from "@/lib/ui";
 
 const ROLES: { value: UserRole; label: string }[] = [
@@ -155,8 +156,13 @@ export default function UsersManager() {
     if (saved) setResetFor(null);
   };
 
-  const dismissRequest = (request: PasswordResetRequest) => {
-    if (!window.confirm(`Remove ${request.full_name}'s request without changing the password?`)) return;
+  const dismissRequest = async (request: PasswordResetRequest) => {
+    const yes = await confirmAction({
+      title: `Remove ${request.full_name}'s request?`,
+      text: "Their password stays the same. They can ask again on the sign-in page.",
+      action: "Remove request",
+    });
+    if (!yes) return;
     void run(
       () => adminDismissPasswordReset(request.id),
       () => `${request.full_name}'s request was removed.`
@@ -187,8 +193,15 @@ export default function UsersManager() {
     if (saved) setClubEdit(null);
   };
 
-  const changeRole = (profile: Profile, role: UserRole) => {
-    if (!window.confirm(`Change ${profile.full_name}'s role to ${role}?`)) return;
+  const changeRole = async (profile: Profile, role: UserRole) => {
+    const name = ROLES.find((r) => r.value === role)?.label ?? role;
+    const yes = await confirmAction({
+      title: `Make ${profile.full_name} ${/^[AS]/.test(name) ? "an" : "a"} ${name}?`,
+      text: "This changes what they can see and do straight away.",
+      action: "Change role",
+      danger: role === "admin",
+    });
+    if (!yes) return;
     void run(
       () => adminUpdateUserRole(profile.id, role),
       () => `${profile.full_name}'s role was changed.`
@@ -203,9 +216,17 @@ export default function UsersManager() {
     );
   };
 
-  const toggleActive = (profile: Profile) => {
+  const toggleActive = async (profile: Profile) => {
     const activate = profile.is_active === false;
-    if (!activate && !window.confirm(`Deactivate ${profile.full_name}? They will lose access.`)) return;
+    if (!activate) {
+      const yes = await confirmAction({
+        title: `Deactivate ${profile.full_name}?`,
+        text: "They can no longer sign in or use the app. You can activate them again later.",
+        action: "Deactivate",
+        danger: true,
+      });
+      if (!yes) return;
+    }
     void run(
       () => adminUpdateUserRole(profile.id, profile.role, activate),
       () => `${profile.full_name} was ${activate ? "activated" : "deactivated"}.`

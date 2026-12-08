@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import localFont from "next/font/local";
 import Navbar from "@/components/Navbar";
 import PageMotion from "@/components/motion/PageMotion";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import "./globals.css";
 
 const geist = localFont({
@@ -40,6 +41,7 @@ export default async function RootLayout({
         <main id="content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {children}
         </main>
+        <ConfirmDialog />
       </body>
     </html>
   );

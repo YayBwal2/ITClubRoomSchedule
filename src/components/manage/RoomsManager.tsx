@@ -32,6 +32,7 @@ import {
   useCurrentUser,
   useServerData,
 } from "@/components/manage/shared";
+import { confirmAction } from "@/components/ConfirmDialog";
 import { badge } from "@/lib/ui";
 
 const EMPTY_FORM = {
@@ -140,13 +141,16 @@ export default function RoomsManager() {
     if (saved) setEditing(null);
   };
 
-  const toggleStatus = (room: Room) => {
+  const toggleStatus = async (room: Room) => {
     const closing = room.status === "active";
-    if (
-      closing &&
-      !window.confirm(`Put "${room.name}" into maintenance? New bookings will be blocked.`)
-    ) {
-      return;
+    if (closing) {
+      const yes = await confirmAction({
+        title: `Put ${room.name} into maintenance?`,
+        text: `${room.campus}. Nobody can book it until you reopen it.`,
+        action: "Start maintenance",
+        danger: true,
+      });
+      if (!yes) return;
     }
     void run(
       () => updateRoom(room.id, { status: closing ? "maintenance" : "active" }),
@@ -154,10 +158,14 @@ export default function RoomsManager() {
     );
   };
 
-  const handleDelete = (room: Room) => {
-    if (!window.confirm(`Permanently delete "${room.name}" (${room.campus})?`)) {
-      return;
-    }
+  const handleDelete = async (room: Room) => {
+    const yes = await confirmAction({
+      title: `Delete ${room.name}?`,
+      text: `${room.campus}, ${room.building}, floor ${room.floor}. This cannot be undone.`,
+      action: "Delete room",
+      danger: true,
+    });
+    if (!yes) return;
     void run(
       () => deleteRoom(room.id),
       () => `Room "${room.name}" was deleted.`

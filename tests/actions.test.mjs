@@ -172,6 +172,21 @@ test("profile input is validated", async () => {
   assert.equal(get("profiles", "me").club_name, "Chess Club");
 });
 
+test("people change their own name and phone, and nothing else", async () => {
+  for (const role of ["coordinator", "sse", "admin"]) {
+    col("profiles").set("me", { role, email: "me@school.test", is_active: true, full_name: "Old", phone_number: "1" });
+    as(role, "me");
+    const res = await P.updateOwnProfile({ full_name: "Aye Aye", phone_number: " 09 123 ", role: "admin", email: "x@x.test", is_active: false, must_change_password: true });
+    ok(res);
+    const { updated_at, updated_by, ...saved } = get("profiles", "me");
+    assert.deepEqual(saved, { role, email: "me@school.test", is_active: true, full_name: "Aye Aye", phone_number: "09 123" });
+    assert.equal(res.data.full_name, "Aye Aye");
+    // An empty phone box removes the number.
+    ok(await P.updateOwnProfile({ full_name: "Aye Aye", phone_number: "" }));
+    assert.equal(get("profiles", "me").phone_number, null);
+  }
+});
+
 test("admins cannot remove their own access or set unknown roles", async () => {
   col("profiles").set("u-admin", { role: "admin" });
   fails(await P.adminUpdateUserRole("u-admin", "coordinator"), /your own Admin access/);

@@ -5,6 +5,7 @@ import { HistoryEntry, getClassHistory, undoClassChange } from "@/actions/histor
 import { formatDate } from "@/lib/format";
 import { formatClock } from "@/lib/day-timeline";
 import { notifyScheduleUpdated } from "@/lib/schedule-sync";
+import { confirmAction } from "@/components/ConfirmDialog";
 import { badge } from "@/lib/ui";
 import {
   DataState,
@@ -54,7 +55,12 @@ export default function ClassHistory({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const undo = async (entry: HistoryEntry) => {
-    if (!window.confirm(`Undo “${entry.what}” for ${entry.classTitle}?`)) return;
+    const yes = await confirmAction({
+      title: "Undo this change?",
+      text: `“${entry.what}” for ${entry.classTitle} will be put back the way it was.`,
+      action: "Undo change",
+    });
+    if (!yes) return;
     setBusyId(entry.id);
     setMessage(null);
     try {
