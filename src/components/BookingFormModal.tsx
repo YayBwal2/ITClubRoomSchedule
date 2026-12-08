@@ -22,6 +22,7 @@ import {
   CAMPUSES_DATA,
   getCampusTabs,
 } from "@/lib/constants";
+import { facilityNames } from "@/lib/facilities";
 import {
   getDayOfWeekFromDate,
   hasTimeOverlap,
@@ -100,11 +101,7 @@ function buildInitialFormState(
   prefillData: BookingPrefillData | null
 ) {
   if (!editingProposal) {
-    const requested = CAMPUSES_DATA.find((c) => c.name === prefillData?.campus);
-    const targetCampus =
-      requested?.status === "coming_soon"
-        ? "U Wisara"
-        : prefillData?.campus || "U Wisara";
+    const targetCampus = prefillData?.campus || "U Wisara";
     const campusRooms =
       CAMPUSES_DATA.find((c) => c.name === targetCampus)?.rooms || [];
     const targetRoom =
@@ -890,21 +887,12 @@ function BookingFormModalContent({
               {selectedRoom && (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-stone-600">
                   <span className="font-medium text-stone-700">Facilities:</span>
-                  {selectedRoom.has_projector && (
-                    <span className="px-2 py-0.5 rounded-xl bg-white border border-stone-200">
-                      Projector
+                  {facilityNames(selectedRoom).map((name) => (
+                    <span key={name} className="px-2 py-0.5 rounded-xl bg-white border border-stone-200">
+                      {name}
                     </span>
-                  )}
-                  {selectedRoom.has_ac && (
-                    <span className="px-2 py-0.5 rounded-xl bg-white border border-stone-200">
-                      Air conditioning
-                    </span>
-                  )}
-                  {selectedRoom.has_whiteboard && (
-                    <span className="px-2 py-0.5 rounded-xl bg-white border border-stone-200">
-                      Whiteboard
-                    </span>
-                  )}
+                  ))}
+                  {facilityNames(selectedRoom).length === 0 && <span>None listed</span>}
                 </div>
               )}
             </div>

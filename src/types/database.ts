@@ -75,6 +75,8 @@ export interface Room extends AuditFields {
   has_projector: boolean;
   has_ac: boolean;
   has_whiteboard: boolean;
+  /** Anything else an Admin typed, e.g. "Sound system" */
+  other_facilities?: string[];
   status: RoomStatus;
   notes?: string | null;
 }

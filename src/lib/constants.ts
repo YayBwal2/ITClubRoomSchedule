@@ -65,10 +65,30 @@ export const CAMPUSES_DATA: CampusConfig[] = [
   },
 ];
 
-/** Known campuses, followed by any new campus that only exists on live rooms. */
+/** "Time City Campus", "timecity" and "Time City" are the same campus. */
+const campusKey = (name: string) =>
+  name.toLowerCase().replace(/campus/g, "").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+
+/**
+ * Known campuses, followed by any new campus that only exists on live rooms.
+ * A "coming soon" campus opens by itself once it has a room. If its rooms were
+ * saved under another spelling, that spelling is shown instead.
+ */
 export function getCampusTabs(rooms: Room[]): CampusConfig[] {
+  const live = new Set(rooms.map((room) => room.campus));
+  const liveKeys = new Set([...live].map(campusKey));
+  const planned = CAMPUSES_DATA.filter(
+    (campus) =>
+      campus.status !== "coming_soon" ||
+      live.has(campus.name) ||
+      !liveKeys.has(campusKey(campus.name))
+  ).map((campus): CampusConfig =>
+    live.has(campus.name)
+      ? { ...campus, displayName: campus.name, status: "active" }
+      : campus
+  );
   const known = new Set(CAMPUSES_DATA.map((campus) => campus.name));
-  const added = [...new Set(rooms.map((room) => room.campus))]
+  const added = [...live]
     .filter((name) => !known.has(name))
     .map((name): CampusConfig => ({
       id: name,
@@ -77,7 +97,7 @@ export function getCampusTabs(rooms: Room[]): CampusConfig[] {
       status: "active",
       rooms: [],
     }));
-  return [...CAMPUSES_DATA, ...added];
+  return [...planned, ...added];
 }
 
 // Helper to convert "HH:MM AM/PM" or "HH:MM" string to minutes from midnight

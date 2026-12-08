@@ -8,7 +8,14 @@ import {
   getRoomDirectory,
   updateRoom,
 } from "@/actions/rooms";
-import { CAMPUSES_DATA } from "@/lib/constants";
+import { getCampusTabs } from "@/lib/constants";
+import {
+  BUILT_IN_FACILITIES,
+  MAX_FACILITY_LENGTH,
+  cleanFacilities,
+  facilityKey,
+  facilityNames,
+} from "@/lib/facilities";
 import { Room } from "@/types/database";
 import {
   DataState,
@@ -36,13 +43,8 @@ const EMPTY_FORM = {
   has_projector: true,
   has_ac: true,
   has_whiteboard: true,
+  other_facilities: [] as string[],
 };
-
-const FACILITIES = [
-  { key: "has_projector", label: "Projector" },
-  { key: "has_ac", label: "Air conditioning" },
-  { key: "has_whiteboard", label: "Whiteboard" },
-] as const;
 
 export default function RoomsManager() {
   const rooms = useServerData(getRoomDirectory);
@@ -51,11 +53,16 @@ export default function RoomsManager() {
   const [form, setForm] = useState(EMPTY_FORM);
   // null: form closed. "new": creating. Otherwise the room being edited.
   const [editing, setEditing] = useState<Room | "new" | null>(null);
+  // Facilities typed in this form, so one can be unticked and ticked again.
+  const [typedFacilities, setTypedFacilities] = useState<string[]>([]);
+  const [newFacility, setNewFacility] = useState("");
   const [search, setSearch] = useState("");
   const [campusFilter, setCampusFilter] = useState("");
 
   const openForm = (target: Room | "new") => {
     setEditing(target);
+    setTypedFacilities([]);
+    setNewFacility("");
     setForm(
       target === "new"
         ? EMPTY_FORM
@@ -63,22 +70,61 @@ export default function RoomsManager() {
             ...target,
             floor: String(target.floor),
             capacity: String(target.capacity),
+            other_facilities: target.other_facilities ?? [],
           }
     );
+  };
+
+  // Extra facilities to offer: every one used on any room, plus those just typed.
+  const usedFacilities = cleanFacilities(
+    (rooms.data ?? []).flatMap((r) => r.other_facilities ?? [])
+  ).sort((a, b) => a.localeCompare(b));
+  const extraFacilities = cleanFacilities([
+    ...form.other_facilities,
+    ...usedFacilities,
+    ...typedFacilities,
+  ]).sort((a, b) => a.localeCompare(b));
+  const hasExtra = (name: string) =>
+    form.other_facilities.some((f) => facilityKey(f) === facilityKey(name));
+
+  /** The form with the typed facilities ticked. Several may be separated by commas. */
+  const withTyped = () => {
+    const names = newFacility.split(",").filter((name) => name.trim());
+    const next = { ...form };
+    for (const name of names) {
+      const builtIn = BUILT_IN_FACILITIES.find((f) => facilityKey(f.label) === facilityKey(name));
+      if (builtIn) next[builtIn.key] = true;
+    }
+    // A facility already in use keeps the spelling it has on other rooms.
+    const spelled = names.map(
+      (name) => extraFacilities.find((f) => facilityKey(f) === facilityKey(name)) ?? name
+    );
+    next.other_facilities = cleanFacilities([...form.other_facilities, ...spelled]);
+    return next;
+  };
+
+  const addFacility = () => {
+    const next = withTyped();
+    setForm(next);
+    setTypedFacilities([...typedFacilities, ...next.other_facilities]);
+    setNewFacility("");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
+    // A name typed but not yet added still counts.
+    const facilities = withTyped();
     const fields = {
       name: form.name,
       campus: form.campus,
       building: form.building,
       floor: Number(form.floor),
       capacity: Number(form.capacity),
-      has_projector: form.has_projector,
-      has_ac: form.has_ac,
-      has_whiteboard: form.has_whiteboard,
+      has_projector: facilities.has_projector,
+      has_ac: facilities.has_ac,
+      has_whiteboard: facilities.has_whiteboard,
+      other_facilities: facilities.other_facilities,
     };
 
     const saved =
@@ -128,7 +174,7 @@ export default function RoomsManager() {
       list: (rooms.data ?? [])
         .filter((r) => r.campus === campus)
         .filter((r) => {
-          const text = `${r.name} ${r.building} floor ${r.floor}`.toLowerCase();
+          const text = `${r.name} ${r.building} floor ${r.floor} ${facilityNames(r).join(" ")}`.toLowerCase();
           return words.every((word) => text.includes(word));
         })
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })),
@@ -193,7 +239,7 @@ export default function RoomsManager() {
                 onChange={(e) => setForm({ ...form, campus: e.target.value })}
               />
               <datalist id="campus-names">
-                {CAMPUSES_DATA.map((c) => (
+                {getCampusTabs(rooms.data ?? []).map((c) => (
                   <option key={c.id} value={c.name} />
                 ))}
               </datalist>
@@ -230,18 +276,64 @@ export default function RoomsManager() {
               />
             </Field>
           </div>
-          <div className="flex flex-wrap gap-4 text-xs font-medium text-stone-700">
-            {FACILITIES.map(({ key, label }) => (
-              <label key={key} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={form[key]}
-                  onChange={(e) => setForm({ ...form, [key]: e.target.checked })}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
+          <fieldset className="space-y-3">
+            <legend className="mb-2 text-sm font-semibold text-stone-900">Facilities</legend>
+            <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-stone-700">
+              {BUILT_IN_FACILITIES.map(({ key, label }) => (
+                <label key={key} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={form[key]}
+                    onChange={(e) => setForm({ ...form, [key]: e.target.checked })}
+                  />
+                  {label}
+                </label>
+              ))}
+              {extraFacilities.map((name) => (
+                <label key={facilityKey(name)} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={hasExtra(name)}
+                    onChange={(e) => {
+                      setTypedFacilities([...typedFacilities, name]);
+                      setForm({
+                        ...form,
+                        other_facilities: e.target.checked
+                          ? [...form.other_facilities, name]
+                          : form.other_facilities.filter((f) => facilityKey(f) !== facilityKey(name)),
+                      });
+                    }}
+                  />
+                  {name}
+                </label>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                aria-label="Add another facility"
+                placeholder="Add another, e.g. Sound system"
+                maxLength={MAX_FACILITY_LENGTH * 3}
+                className={`${inputClass} !w-72 max-w-full`}
+                value={newFacility}
+                onChange={(e) => setNewFacility(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter adds the facility instead of saving the whole room.
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    addFacility();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={!newFacility.trim()}
+                onClick={addFacility}
+                className={secondaryButton}
+              >
+                Add
+              </button>
+            </div>
+          </fieldset>
           <div className="flex gap-2">
             <button type="submit" disabled={busy} className={primaryButton}>
               {busy ? "Saving..." : "Save room"}
@@ -291,12 +383,12 @@ export default function RoomsManager() {
                   </td>
                   <td data-label="Facilities" className={cell}>
                     <div className="flex flex-wrap gap-1">
-                      {FACILITIES.filter(({ key }) => room[key]).map(({ label }) => (
+                      {facilityNames(room).map((label) => (
                         <span key={label} className="rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-700">
                           {label}
                         </span>
                       ))}
-                      {!FACILITIES.some(({ key }) => room[key]) && (
+                      {facilityNames(room).length === 0 && (
                         <span className="text-sm text-stone-500">None listed</span>
                       )}
                     </div>

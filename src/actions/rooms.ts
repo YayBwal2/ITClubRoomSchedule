@@ -10,6 +10,7 @@ import {
 } from "@/lib/firebase/collections";
 import { errorMessage, requireActor } from "@/lib/firebase/action-helpers";
 import { writeAuditLogInTransaction } from "@/lib/firebase/overlap";
+import { MAX_FACILITIES, MAX_FACILITY_LENGTH, cleanFacilities } from "@/lib/facilities";
 import {
   ActivityProposal,
   AuditFields,
@@ -84,6 +85,24 @@ function parseRoomFields(
       return { ok: false, error: `Room field "${field}" must be true or false.` };
     }
     value[field] = raw[field];
+  }
+
+  if (raw.other_facilities !== undefined) {
+    const names = raw.other_facilities;
+    if (!Array.isArray(names) || names.some((name) => typeof name !== "string")) {
+      return { ok: false, error: "Facilities must be a list of names." };
+    }
+    const cleaned = cleanFacilities(names);
+    if (cleaned.length > MAX_FACILITIES) {
+      return { ok: false, error: `A room can list up to ${MAX_FACILITIES} extra facilities.` };
+    }
+    if (cleaned.some((name) => name.length > MAX_FACILITY_LENGTH)) {
+      return {
+        ok: false,
+        error: `A facility name must be ${MAX_FACILITY_LENGTH} characters or fewer.`,
+      };
+    }
+    value.other_facilities = cleaned;
   }
 
   if (raw.floor !== undefined) {

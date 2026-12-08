@@ -219,7 +219,11 @@ export default function TimetableManager() {
     return "No class clash";
   };
 
-  const campuses = [...new Set(classes.data?.map((c) => c.campus) ?? [])].sort();
+  // Campuses come from the rooms too, so a new campus shows before its first class.
+  const roomCampuses = [...new Set(rooms.data?.map((r) => r.campus) ?? [])].sort();
+  const campuses = [
+    ...new Set([...roomCampuses, ...(classes.data?.map((c) => c.campus) ?? [])]),
+  ].sort();
   const stateOf = (c: ClassSchedule) =>
     c.status === "cancelled"
       ? "cancelled"
@@ -481,11 +485,18 @@ export default function TimetableManager() {
                 onChange={(e) => setForm({ ...form, room_id: e.target.value })}
               >
                 <option value="">{rooms.error ?? "Select a room"}</option>
-                {rooms.data?.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.campus}: {r.name}
-                    {r.status === "maintenance" ? " (maintenance)" : ""}
-                  </option>
+                {roomCampuses.map((name) => (
+                  <optgroup key={name} label={name}>
+                    {rooms.data
+                      ?.filter((r) => r.campus === name)
+                      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}, {r.campus}
+                          {r.status === "maintenance" ? " (maintenance)" : ""}
+                        </option>
+                      ))}
+                  </optgroup>
                 ))}
               </select>
             </Field>
