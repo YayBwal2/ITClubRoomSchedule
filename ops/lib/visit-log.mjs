@@ -1,34 +1,7 @@
 /**
- * Summaries of Caddy's visit logs (one JSON object per line) for the Server
- * health page, and warnings for unusual patterns such as floods and scanning.
+ * Summaries of Caddy's visit logs (one JSON object per line), and warnings for
+ * unusual patterns such as floods and scanning. Pure functions.
  */
-
-export interface VisitSummary {
-  /** Requests in the last hour and the last 24 hours */
-  lastHour: number;
-  lastDay: number;
-  /** Different visitor addresses in the last 24 hours */
-  visitors: number;
-  /** Busiest visitors in the last 24 hours */
-  topVisitors: { ip: string; requests: number; share: number; notFound: number }[];
-  /** Most requested pages in the last 24 hours */
-  topPages: { path: string; requests: number }[];
-  /** Answers by kind in the last 24 hours: 2xx ok, 3xx redirect, 4xx refused or missing, 5xx server error */
-  statuses: { ok: number; redirect: number; refused: number; serverError: number };
-  /** The minute with the most requests in the last 24 hours */
-  busiestMinute: { at: string; requests: number } | null;
-  /** Slowest answers in the last hour, in milliseconds (95th percentile) */
-  slowMs: number | null;
-  warnings: string[];
-}
-
-interface Visit {
-  ts: number; // milliseconds
-  ip: string;
-  path: string;
-  status: number;
-  ms: number;
-}
 
 /** Thresholds for warnings. A school site sees far less than this. */
 export const LIMITS = {
@@ -39,7 +12,8 @@ export const LIMITS = {
   serverErrors: 20,
 };
 
-function parse(line: string): Visit | null {
+/** One log line, or null if it is not a visit. */
+function parse(line) {
   try {
     const entry = JSON.parse(line);
     const request = entry?.request ?? {};
@@ -60,21 +34,25 @@ function parse(line: string): Visit | null {
 }
 
 /** Groups Next.js's own files so they do not crowd out real pages. */
-function pageOf(path: string): string {
+function pageOf(path) {
   if (path.startsWith("/_next/")) return "/_next/… (app files)";
   return path.length > 60 ? `${path.slice(0, 57)}…` : path;
 }
 
-export function summarizeVisits(lines: readonly string[], now = Date.now()): VisitSummary {
+/**
+ * Requests in the last hour and day, busiest visitors and pages, answers by kind,
+ * the busiest minute, slow answers, and warnings for unusual patterns.
+ */
+export function summarizeVisits(lines, now = Date.now()) {
   const dayAgo = now - 24 * 3600_000;
   const hourAgo = now - 3600_000;
-  const visits = lines.map(parse).filter((v): v is Visit => v !== null && v.ts >= dayAgo && v.ts <= now + 60_000);
+  const visits = lines.map(parse).filter((v) => v !== null && v.ts >= dayAgo && v.ts <= now + 60_000);
 
-  const byIp = new Map<string, { requests: number; notFound: number }>();
-  const byPage = new Map<string, number>();
-  const byMinute = new Map<number, number>();
+  const byIp = new Map();
+  const byPage = new Map();
+  const byMinute = new Map();
   const statuses = { ok: 0, redirect: 0, refused: 0, serverError: 0 };
-  const hourTimes: number[] = [];
+  const hourTimes = [];
   let lastHour = 0;
 
   for (const v of visits) {
@@ -105,7 +83,7 @@ export function summarizeVisits(lines: readonly string[], now = Date.now()): Vis
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6)
     .map(([path, requests]) => ({ path, requests }));
-  let busiestMinute: VisitSummary["busiestMinute"] = null;
+  let busiestMinute = null;
   for (const [minute, requests] of byMinute) {
     if (!busiestMinute || requests > busiestMinute.requests) {
       busiestMinute = { at: new Date(minute * 60_000).toISOString(), requests };
@@ -114,7 +92,7 @@ export function summarizeVisits(lines: readonly string[], now = Date.now()): Vis
   hourTimes.sort((a, b) => a - b);
   const slowMs = hourTimes.length ? hourTimes[Math.min(hourTimes.length - 1, Math.floor(hourTimes.length * 0.95))] : null;
 
-  const warnings: string[] = [];
+  const warnings = [];
   if (busiestMinute && busiestMinute.requests >= LIMITS.floodPerMinute) {
     warnings.push(`Possible flood: ${busiestMinute.requests} requests in one minute.`);
   }

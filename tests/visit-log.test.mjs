@@ -1,8 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { load } from "./helpers/fake-app.mjs";
-
-const { summarizeVisits, LIMITS } = await load("lib/visit-log");
+import { summarizeVisits, LIMITS } from "../ops/lib/visit-log.mjs";
 const NOW = Date.parse("2026-12-11T06:00:00Z");
 const line = (secondsAgo, ip, uri, status = 200, duration = 0.02) =>
   JSON.stringify({ ts: (NOW - secondsAgo * 1000) / 1000, request: { client_ip: ip, remote_ip: ip, uri, method: "GET", host: "rooms.example" }, status, duration });

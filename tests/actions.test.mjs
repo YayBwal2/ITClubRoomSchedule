@@ -234,14 +234,3 @@ test("only admins can grant access, and only to existing accounts", async () => 
   assert.equal(get("profiles", "new-uid").is_active, true);
   fails(await A.grantUserAccess(request), /already has a profile/);
 });
-
-test("only Admins can see the server's health or start a backup", async () => {
-  const SV = await load("actions/server");
-  for (const role of ["coordinator", "sse"]) {
-    as(role);
-    fails(await SV.getServerHealth(), /Only Admins/);
-    fails(await SV.runBackupNow(), /Only Admins/);
-  }
-  globalThis.__actor = null;
-  fails(await SV.getServerHealth(), /log in/);
-});

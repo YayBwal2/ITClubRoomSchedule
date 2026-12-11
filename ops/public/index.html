@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>IT Club · Server room</title>
+<link rel="icon" href="/shield.png">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/shield.png" alt=""><div><b>IT Club</b><span>Server room</span></div></div>
+  <div class="actions">
+    <span id="member" class="muted"></span>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="backup" type="button" class="primary">Back up now</button>
+  </div>
+</header>
+<main>
+  <p id="status" class="muted">Loading…</p>
+  <p id="notice" role="status" hidden></p>
+  <section id="tiles" class="tiles" aria-label="Summary"></section>
+  <section id="services" class="card" hidden><h2>Services</h2><div class="chips"></div></section>
+  <div id="visits"></div>
+  <section id="security" class="card" hidden><h2>Security, last 24 hours</h2><div class="cols"></div></section>
+  <section id="backups" class="card" hidden><h2>Backups</h2><p></p></section>
+  <section id="errors" class="card" hidden><h2>Recent CFSS app errors</h2><pre></pre></section>
+  <p class="muted foot">Look-only. Restarts and clean-ups are done on the server with <code>~/check.sh</code> and <code>~/clean.sh</code>.</p>
+</main>
+</body>
+</html>
