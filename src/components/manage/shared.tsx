@@ -121,6 +121,7 @@ const TABS = [
   { label: "Rooms", href: "/rooms" },
   { label: "Timetable", href: "/timetable" },
   { label: "Users", href: "/users" },
+  { label: "Server", href: "/server", adminOnly: true },
 ];
 
 export function ManageShell({
@@ -157,7 +158,7 @@ export function ManageShell({
           )}
         </div>
         <nav aria-label="Management sections" className="flex flex-wrap gap-2">
-          {TABS.map((tab) => (
+          {TABS.filter((tab) => !("adminOnly" in tab) || user?.role === "admin").map((tab) => (
             <Link
               key={tab.href}
               href={tab.href}

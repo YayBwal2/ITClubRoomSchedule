@@ -110,7 +110,7 @@ export default function Navbar() {
   const isCurrentActive = (href: string) =>
     pathname === href ||
     (href === "/overview" &&
-      ["/rooms", "/timetable", "/users"].includes(pathname));
+      ["/rooms", "/timetable", "/users", "/server"].includes(pathname));
 
   const avatar = avatarPreview ? (
     <img src={avatarPreview} alt="" className="w-full h-full object-cover" />
