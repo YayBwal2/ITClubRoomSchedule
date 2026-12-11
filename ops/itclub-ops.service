@@ -1,0 +1,28 @@
+[Unit]
+Description=IT club maintenance site (server health)
+After=network-online.target
+
+[Service]
+# Runs as cfss (can read CFSS backups and errors); groups caddy and adm let it
+# read the visit logs and the firewall and sign-in logs. It cannot change them.
+User=cfss
+Group=cfss
+SupplementaryGroups=caddy adm
+WorkingDirectory=/opt/itclub-ops
+Environment=PORT=3200
+# SITES (the websites to check) is set by install.sh in
+# /etc/systemd/system/itclub-ops.service.d/sites.conf, so no address is kept here.
+Environment=SERVICES=caddy,school-inventory,pm2-cfss,itclub-ops,fail2ban,ufw,ssh.socket,cron
+ExecStart=/usr/bin/node /opt/itclub-ops/server.mjs
+Restart=on-failure
+RestartSec=5
+# Look-only: everything is read-only except the backups folder.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/cfss/backups
+PrivateTmp=yes
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target
