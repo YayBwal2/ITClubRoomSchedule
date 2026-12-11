@@ -51,3 +51,10 @@ relabel-backup-*.json
 
 # Server guide: has the server address, and this repository is public
 CFSS-Server-Guide-*.pdf
+CFSS-Server-Guide-*.docx
+
+# User guide: built from screenshots of a sample copy
+CFSS-User-Guide.*
+
+# Database backups made by scripts/backup-firestore.mjs (personal data)
+backups/
